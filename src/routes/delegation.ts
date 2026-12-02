@@ -496,8 +496,10 @@ delegation.post("/execute", async (c) => {
       requestEnv.requestCache,
     );
     const results = outcomes.filter(o => o.result).map(o => o.result!);
+    const reply = formatOutcomesMarkdown(outcomes);
     return c.json({
-      message: formatOutcomesMarkdown(outcomes),
+      reply,
+      message: reply,
       executionResult: results.length === 1 ? results[0] : undefined,
       executionResults: results.length > 1 ? results : undefined,
       fallbackToManual: outcomes.some(o => o.fallbackToManual) || undefined,

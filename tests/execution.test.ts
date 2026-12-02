@@ -11,6 +11,7 @@ import { ExecutionError } from "../src/services/executionError.js";
 import { estimateGasFees, bumpGasFees, clampGasFees } from "../src/services/gas.js";
 import { handle_check_pending_tx } from "../src/llm/handlers/delegation.js";
 import type { Env, RequestContext } from "../src/types.js";
+import { createMockPendingOperationNamespace } from "./pendingOperationMock.js";
 
 // ── Mocks for executeViaDelegation path-selection tests ───────────────
 const mockGetRpcProvider = vi.hoisted(() => vi.fn());
@@ -481,30 +482,31 @@ describe("executeStoredSimulation operator binding (L3)", () => {
   it("rejects execution when the authenticated operator does not match the stored one", async () => {
     const { storePendingSimulation, executeStoredSimulation } = await import("../src/services/execution.js");
     const kv = createMockKV();
-    const operationId = await storePendingSimulation(kv, VAULT, "reply", [executableTx], OPERATOR_A);
+    const env = { KV: kv, PENDING_OPERATIONS: createMockPendingOperationNamespace().namespace } as unknown as Env;
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [executableTx], OPERATOR_A);
     await expect(
-      executeStoredSimulation({ KV: kv } as any, operationId, VAULT, OPERATOR_B),
+      executeStoredSimulation(env, operationId, VAULT, OPERATOR_B),
     ).rejects.toMatchObject({ code: "OPERATOR_MISMATCH" });
   });
 
   it("rejects execution when the stored operation has no recorded operator", async () => {
     const { storePendingSimulation, executeStoredSimulation } = await import("../src/services/execution.js");
     const kv = createMockKV();
-    // Stored without an operator (legacy entry) — a caller providing an
-    // operator identity cannot be matched, so execution must be refused.
-    const operationId = await storePendingSimulation(kv, VAULT, "reply", [executableTx]);
+    const env = { KV: kv, PENDING_OPERATIONS: createMockPendingOperationNamespace().namespace } as unknown as Env;
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [executableTx]);
     await expect(
-      executeStoredSimulation({ KV: kv } as any, operationId, VAULT, OPERATOR_A),
+      executeStoredSimulation(env, operationId, VAULT, OPERATOR_A),
     ).rejects.toMatchObject({ code: "OPERATOR_MISMATCH" });
   });
 
   it("allows execution when the operator matches case-insensitively", async () => {
     const { storePendingSimulation, executeStoredSimulation } = await import("../src/services/execution.js");
     const kv = createMockKV();
-    const operationId = await storePendingSimulation(kv, VAULT, "reply", [executableTx], OPERATOR_A);
+    const env = { KV: kv, PENDING_OPERATIONS: createMockPendingOperationNamespace().namespace } as unknown as Env;
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [executableTx], OPERATOR_A);
     // Lowercase variant of the same address must be accepted.
     const outcomes = await executeStoredSimulation(
-      { KV: kv } as any, operationId, VAULT, OPERATOR_A.toLowerCase(),
+      env, operationId, VAULT, OPERATOR_A.toLowerCase(),
     );
     // The operator check passed; execution itself fails because no delegation
     // config exists in the mock KV — proof we got past the operator check.
@@ -512,11 +514,12 @@ describe("executeStoredSimulation operator binding (L3)", () => {
     expect(outcomes[0].error).toContain("Delegation not configured");
   });
 
-  it("keeps legacy behavior (with a warning) when no operator is provided", async () => {
+  it("warns when no operator is provided", async () => {
     const { storePendingSimulation, executeStoredSimulation } = await import("../src/services/execution.js");
     const kv = createMockKV();
-    const operationId = await storePendingSimulation(kv, VAULT, "reply", [executableTx], OPERATOR_A);
-    const outcomes = await executeStoredSimulation({ KV: kv } as any, operationId, VAULT);
+    const env = { KV: kv, PENDING_OPERATIONS: createMockPendingOperationNamespace().namespace } as unknown as Env;
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [executableTx], OPERATOR_A);
+    const outcomes = await executeStoredSimulation(env, operationId, VAULT);
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0].error).toContain("Delegation not configured");
   });

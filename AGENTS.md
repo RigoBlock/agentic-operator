@@ -17,6 +17,7 @@ billed by actual processing cost; quote/tool endpoints use `exact` pricing.
 | `/api/tools` | GET | $0.0024 | Tool catalog and JSON schemas |
 | `/api/tools?toolName={name}` | POST | unique per tool ($0.0025 fallback) | Direct tool invocation |
 | `/api/chat` | POST | up to $0.20 | Natural-language operation, billed by usage |
+| `/api/delegation/execute` | POST | $0.002706 | Execute a reviewed stored operation; no LLM or rebuild |
 
 Chat charges cover the whole HTTP request, not each internal tool call. A no-LLM fast path
 uses the selected tool's fixed price; an LLM request uses reported token usage, with the
@@ -26,7 +27,12 @@ Every registered base/skill tool has a unique price in one-micro-USDC increments
 unregistered future tools use the fallback. One chat request may still call several tools,
 so use `toolCalls` for the execution sequence and `PAYMENT-RESPONSE` for settlement telemetry.
 The $0.003 chat floor covers the minimum LLM-backed request overhead; deterministic no-LLM
-fast paths avoid that floor and use their tool's fixed price.
+fast paths avoid that floor and use their tool's fixed price. Stored-operation execution has
+its own independent $0.002706 tariff—it does not reuse the preparation tool's price or the
+LLM floor. The dedicated endpoint is `/api/delegation/execute`; legacy `/api/chat`
+`operationId` confirmations use that same execution tariff. Chain `8453` in the x402
+configuration refers to Base, the USDC payment network—not the vault transaction chain.
+Stored operations retain and execute on their own prepared `chainId` on any supported chain.
 
 Settlement occurs only for 2xx responses. `PAYMENT-RESPONSE` contains the receipt.
 
@@ -63,7 +69,13 @@ upgrade, requiring a one-time re-authentication. Set `executionMode: "delegated"
 transaction. Without it, the response contains calldata and an `operationId`. Confirm by
 posting that ID to the same endpoint: this executes the exact stored bundle without
 re-running the LLM. Multi-transaction responses always require this explicit stored-bundle
-confirmation.
+confirmation. Operation IDs are random UUIDs with independent per-ID state; two prepared
+operations never overwrite one another. Consumption is atomic in a per-operation Durable
+Object, including concurrent confirmations. Unconfirmed records expire after 5 minutes;
+consumed records are deleted immediately. There is no legacy KV operation store and no
+client-supplied `to`, `data`, or `value` input—only the operation ID plus operator/vault
+authentication and chain context. The stored bundle contains every displayed transaction;
+no historical or merely "latest" operation is selected implicitly.
 
 The zero vault address means "no vault yet" and enables pool deployment without an
 ownership check. Never ownership-check the zero address.

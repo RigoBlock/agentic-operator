@@ -16,6 +16,8 @@
  */
 /** Fallback for unregistered future tools; every registered tool has a unique price. */
 export const DEFAULT_TOOL_X402_PRICE = "$0.0025";
+/** Dedicated stored-operation execution price, independent of preparation and inference. */
+export const DELEGATED_EXECUTION_X402_PRICE = "$0.002706";
 
 const SKILL_TOOL_X402_PRICES: Record<string, string> = {
   create_twap_order: "$0.002700",

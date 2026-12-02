@@ -23,6 +23,7 @@ import {
 } from "../src/services/transactionFlow.js";
 import type { Env, UnsignedTransaction } from "../src/types.js";
 import type { TxExecOutcome } from "../src/services/execution.js";
+import { createMockPendingOperationNamespace } from "./pendingOperationMock.js";
 
 function createMockKV(): KVNamespace {
   const store = new Map<string, string>();
@@ -39,8 +40,16 @@ function createMockKV(): KVNamespace {
   } as unknown as KVNamespace;
 }
 
+const pendingByKv = new WeakMap<KVNamespace, ReturnType<typeof createMockPendingOperationNamespace>>();
+
 function makeEnv(kv: KVNamespace): Env {
-  return { KV: kv } as unknown as Env;
+  const pending = createMockPendingOperationNamespace();
+  pendingByKv.set(kv, pending);
+  return { KV: kv, PENDING_OPERATIONS: pending.namespace } as unknown as Env;
+}
+
+function pendingRecords(kv: KVNamespace) {
+  return pendingByKv.get(kv)!.records;
 }
 
 function makeTx(overrides?: Partial<UnsignedTransaction>): UnsignedTransaction {
@@ -139,9 +148,8 @@ describe("runTransactionFlow", () => {
     expect(mockExecuteTxList).not.toHaveBeenCalled();
 
     // Verify the simulation was stored in KV and is consumable.
-    const storedRaw = await kv.get(`pending-sim:${result.operationId}`);
-    expect(storedRaw).not.toBeNull();
-    const stored = JSON.parse(storedRaw!);
+    const stored = pendingRecords(kv).get(result.operationId!)!;
+    expect(stored).toBeDefined();
     expect(stored.vaultAddress).toBe(VAULT);
     expect(stored.txs).toHaveLength(1);
   });
@@ -197,8 +205,7 @@ describe("runTransactionFlow", () => {
 
     // Nothing may be stored for agent execution — the agent must never sign
     // an operatorOnly transaction (e.g. it would become the pool owner).
-    const list = await kv.list({ prefix: "pending-sim:" });
-    expect(list.keys).toHaveLength(0);
+    expect(pendingRecords(kv).size).toBe(0);
   });
 
   it("stores only the delegated transactions when a bundle mixes delegated and operatorOnly", async () => {
@@ -219,9 +226,8 @@ describe("runTransactionFlow", () => {
     expect(result.kind).toBe("pending_confirmation");
     expect(result.operationId).toBeDefined();
 
-    const storedRaw = await kv.get(`pending-sim:${result.operationId}`);
-    expect(storedRaw).not.toBeNull();
-    const stored = JSON.parse(storedRaw!);
+    const stored = pendingRecords(kv).get(result.operationId!)!;
+    expect(stored).toBeDefined();
     expect(stored.txs).toHaveLength(1);
     expect(stored.txs[0].description).toBe("Fund pool");
 

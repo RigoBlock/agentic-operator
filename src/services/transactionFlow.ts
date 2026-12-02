@@ -222,7 +222,7 @@ export async function runTransactionFlow(
   assertExecutableTransactions(executableTxs);
 
   const operationId = await storePendingSimulation(
-    env.KV,
+    env,
     vaultAddress,
     baseReply,
     executableTxs,

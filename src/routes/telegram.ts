@@ -2050,7 +2050,7 @@ async function handleCallbackQuery(
         env,
         vault.operatorAddress || user?.operatorAddress || "",
         "POST",
-        "/api/chat",
+        "/api/delegation/execute",
       );
     } catch (paymentErr) {
       const message = telegramPaymentErrorMessage(paymentErr)
@@ -2099,11 +2099,7 @@ async function handleCallbackQuery(
         },
       );
 
-      await settleTelegramPayment(env, telegramPayment, {
-        [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({
-          amount: estimateInferenceCost([], { reply: formatTelegramOutcomes(outcomes) }),
-        }),
-      });
+      await settleTelegramPayment(env, telegramPayment);
 
       totalTxs = outcomes.length;
       const txList = outcomes.map(o => o.tx);

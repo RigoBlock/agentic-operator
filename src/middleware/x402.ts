@@ -51,7 +51,7 @@ import type {
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinSupportedInKv } from "../services/cdpFacilitator.js";
-import { getToolX402Price, DEFAULT_TOOL_X402_PRICE } from "../llm/tools.js";
+import { getToolX402Price, DEFAULT_TOOL_X402_PRICE, DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { bazaarResourceServerExtension, declareEip2612GasSponsoringExtension } from "@x402/extensions";
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
 import { createFacilitatorConfig } from "@coinbase/x402";
@@ -97,6 +97,7 @@ const PUBLIC_API_PREFIXES: ReadonlyArray<{ method: string; prefix: string }> = [
 ];
 
 export function isPublicApiRoute(method: string, path: string): boolean {
+  if (method === "POST" && path === "/api/delegation/execute") return false;
   if (PUBLIC_API_ROUTES.has(`${method} ${path}`)) return true;
   return PUBLIC_API_PREFIXES.some((p) => method === p.method && path.startsWith(p.prefix));
 }
@@ -570,6 +571,56 @@ function buildProtectedRoutes(): RoutesConfig {
             properties: {
               transaction: { type: "object" },
               poolInfo: { type: "object" },
+            },
+          },
+        },
+      }),
+    },
+  },
+  "POST /api/delegation/execute": {
+    resource: "https://trader.rigoblock.com/api/delegation/execute",
+    accepts: [
+      {
+        scheme: "exact",
+        payTo: PAY_TO,
+        price: DELEGATED_EXECUTION_X402_PRICE,
+        network: BASE_NETWORK,
+      },
+    ],
+    description: "Execute a reviewed, server-stored vault operation through the delegated agent. No LLM or transaction rebuilding.",
+    mimeType: "application/json",
+    serviceName: "Rigoblock",
+    tags: ["defi", "trading", "rigoblock", "delegation", "execution"],
+    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    extensions: {
+      ...declareDiscoveryExtension({
+        bodyType: "json",
+        input: {
+          operationId: "00000000-0000-0000-0000-000000000000",
+          chainId: 8453,
+          vaultAddress: "0x0000000000000000000000000000000000000000",
+          operatorAddress: "0x0000000000000000000000000000000000000000",
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            operationId: { type: "string", description: "Stored operation returned by chat or tools preparation" },
+            chainId: { type: "integer" },
+            vaultAddress: { type: "string" },
+            operatorAddress: { type: "string" },
+            authSignature: { type: "string" },
+            authTimestamp: { type: "integer" },
+          },
+          required: ["operationId", "chainId", "vaultAddress", "operatorAddress"],
+        },
+        output: {
+          example: { executionResult: { txHash: "0xabc...", confirmed: true } },
+          schema: {
+            type: "object",
+            properties: {
+              reply: { type: "string" },
+              executionResult: { type: "object" },
+              executionResults: { type: "array" },
             },
           },
         },

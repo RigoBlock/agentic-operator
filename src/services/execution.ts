@@ -39,6 +39,12 @@ import {
   type GasFees,
 } from "./gas.js";
 import { ExecutionError } from "./executionError.js";
+import {
+  storePendingOperation,
+  consumePendingOperation,
+  type PendingSimulation,
+  type StoredTransaction,
+} from "./pendingOperation.js";
 
 // ── Gas Safety Configuration ──────────────────────────────────────────
 
@@ -851,40 +857,7 @@ export async function executeTxList(
   return outcomes;
 }
 
-// ── Pending simulation store (short-lived KV holding cell) ──────────────
-
-const PENDING_SIMULATION_TTL_SECONDS = 600; // 10 minutes
-
-/**
- * Minimal broadcast payload stored server-side between "prepare" and "execute".
- * Only the fields required to broadcast the transaction plus display helpers are
- * kept. operatorOnly, revertWarning, and navShieldChecked are intentionally
- * omitted — non-executable transactions are rejected before they ever reach KV.
- */
-interface StoredTransaction {
-  from: Address;
-  to: Address;
-  data: Hex;
-  value: string; // hex-encoded wei
-  chainId: number;
-  gas: string; // hex-encoded gas limit
-  maxFeePerGas: Hex;
-  maxPriorityFeePerGas: Hex;
-  description: string;
-  swapMeta?: TransactionDraft["swapMeta"];
-  metrics?: Record<string, unknown>;
-}
-
-interface PendingSimulation {
-  operationId: string;
-  vaultAddress: string;
-  /** Lowercased operator address that created the operation (defense in depth). */
-  operatorAddress?: string;
-  reply: string;
-  txs: StoredTransaction[];
-  createdAt: number;
-  consumed?: boolean;
-}
+// ── Pending simulation store (short-lived Durable Object holding cell) ──────────────
 
 function toStoredTransaction(tx: UnsignedTransaction): StoredTransaction {
   return {
@@ -909,10 +882,6 @@ function fromStoredTransaction(tx: StoredTransaction): UnsignedTransaction {
   };
 }
 
-export function getPendingSimulationKey(operationId: string): string {
-  return `pending-sim:${operationId}`;
-}
-
 function generateOperationId(): string {
   return crypto.randomUUID();
 }
@@ -923,7 +892,7 @@ function generateOperationId(): string {
  * the stored bundle still belongs to the authenticated operator.
  */
 export async function storePendingSimulation(
-  kv: KVNamespace,
+  env: Env,
   vaultAddress: string,
   reply: string,
   txs: UnsignedTransaction[],
@@ -937,39 +906,20 @@ export async function storePendingSimulation(
     reply,
     txs: txs.map(toStoredTransaction),
     createdAt: Date.now(),
-    consumed: false,
   };
-  await kv.put(
-    getPendingSimulationKey(operationId),
-    JSON.stringify(stored),
-    { expirationTtl: PENDING_SIMULATION_TTL_SECONDS },
-  );
+  await storePendingOperation(env, stored);
   return operationId;
 }
 
 /**
  * Consume a pending simulation by operationId. Returns null if unknown, expired,
- * or already consumed. Marking it consumed before returning prevents replay.
+ * or already consumed. Deleting the record before returning prevents replay.
  */
 export async function consumePendingSimulation(
-  kv: KVNamespace,
+  env: Env,
   operationId: string,
 ): Promise<PendingSimulation | null> {
-  const key = getPendingSimulationKey(operationId);
-  const raw = await kv.get(key);
-  if (!raw) return null;
-
-  let stored: PendingSimulation;
-  try {
-    stored = JSON.parse(raw) as PendingSimulation;
-  } catch {
-    return null;
-  }
-  if (stored.consumed) return null;
-
-  stored.consumed = true;
-  await kv.put(key, JSON.stringify(stored), { expirationTtl: PENDING_SIMULATION_TTL_SECONDS });
-  return stored;
+  return consumePendingOperation(env, operationId);
 }
 
 /**
@@ -977,7 +927,7 @@ export async function consumePendingSimulation(
  *
  * This is the confirmation-path entry point: it retrieves the finalized
  * transactions (with gas, fees, and NAV-shield already attached), marks the
- * bundle consumed to prevent replay, and broadcasts without re-running the LLM
+ * bundle deleted to prevent replay, and broadcasts without re-running the LLM
  * or re-estimating gas.
  *
  * Defense in depth: `operatorAddress` (the authenticated operator from the
@@ -993,7 +943,7 @@ export async function executeStoredSimulation(
   requestCache?: Map<string, Promise<{ unitaryValue: bigint; totalValue: bigint; timestamp: bigint }>>,
   onProgress?: (index: number, total: number, outcomesSoFar: TxExecOutcome[]) => Promise<void>,
 ): Promise<TxExecOutcome[]> {
-  const stored = await consumePendingSimulation(env.KV, operationId);
+  const stored = await consumePendingSimulation(env, operationId);
   if (!stored) {
     throw new ExecutionError(
       `Operation ${operationId} is unknown, expired, or already executed. Please request a fresh quote.`,

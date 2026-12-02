@@ -17,7 +17,7 @@ export async function prepareTelegramPayment(
   env: Env,
   operatorAddress: string,
   method: "POST",
-  pathname: "/api/chat" | `/api/tools${string}`,
+  pathname: "/api/chat" | "/api/delegation/execute" | `/api/tools${string}`,
 ): Promise<VerifiedInternalPayment> {
   try {
     const { paymentSignature } = await signBillingPayment(env, operatorAddress, method, pathname);
@@ -50,7 +50,7 @@ export async function runTelegramPaid<T>(
   env: Env,
   operatorAddress: string,
   method: "POST",
-  pathname: "/api/chat" | `/api/tools${string}`,
+  pathname: "/api/chat" | "/api/delegation/execute" | `/api/tools${string}`,
   operation: () => Promise<T>,
   responseHeaders: (result: T) => Record<string, string> = () => ({}),
 ): Promise<T> {

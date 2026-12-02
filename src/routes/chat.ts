@@ -14,7 +14,7 @@
 import { Hono, type Context } from "hono";
 import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, StreamEvent, ChatMessage } from "../types.js";
 import { processChat } from "../llm/client.js";
-import { getToolX402Price } from "../llm/tools.js";
+import { getToolX402Price, DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 
@@ -227,6 +227,9 @@ chat.post("/", async (c) => {
           response.executionResult = results[0];
         } else if (results.length > 1) {
           response.executionResults = results;
+        }
+        if (c.get("x402Paid")) {
+          c.header(SETTLEMENT_OVERRIDES_HEADER, JSON.stringify({ amount: DELEGATED_EXECUTION_X402_PRICE }));
         }
         return c.json(response);
       } catch (err) {

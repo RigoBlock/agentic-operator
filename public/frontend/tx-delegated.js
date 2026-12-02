@@ -38,11 +38,10 @@ async function executeStoredOperation(operationId, chainId) {
     throw new Error("This confirmation is missing its stored operation. Please request a fresh quote.");
   }
 
-  const res = await fetchWithPayment("/api/chat", {
+  const res = await fetchWithPayment("/api/delegation/execute", {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify({
-      messages: [],
       operationId,
       vaultAddress: vaultInput.value.trim(),
       chainId: chainId || currentChainId,

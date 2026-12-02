@@ -6,10 +6,9 @@ const delegatedSource = readFileSync(join(__dirname, "../public/frontend/tx-dele
 const chatStreamSource = readFileSync(join(__dirname, "../public/frontend/chat-stream.js"), "utf8");
 
 describe("delegated confirmation wiring", () => {
-  it("never sends client-held calldata to the direct execution endpoint", () => {
-    expect(delegatedSource).not.toContain("/api/delegation/execute");
+  it("uses the dedicated execution endpoint without client-held calldata", () => {
     expect(delegatedSource).not.toContain("transaction: {");
-    expect(delegatedSource).toContain('fetchWithPayment("/api/chat"');
+    expect(delegatedSource).toContain('fetchWithPayment("/api/delegation/execute"');
     expect(delegatedSource).toContain("operationId,");
   });
 

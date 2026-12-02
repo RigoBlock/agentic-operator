@@ -33,6 +33,14 @@ binding = "KV"
 id = "2c0f24cd5916471ab4e2cd8d3fd1b1b7"
 # preview_id = ""  # optional: separate namespace for `wrangler dev --remote`
 
+[[durable_objects.bindings]]
+name = "PENDING_OPERATIONS"
+class_name = "PendingOperation"
+
+[exports.PendingOperation]
+type = "durable-object"
+storage = "sqlite"
+
 # Secrets (set via `wrangler secret put <KEY>`):
 # OPENAI_API_KEY        — (Optional) Fallback LLM provider if the AI binding is unavailable
 # UNISWAP_API_KEY       — Uniswap Trading API key (https://developers.uniswap.org)

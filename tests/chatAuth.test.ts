@@ -488,7 +488,7 @@ describe("POST /api/chat auth gate", () => {
       "/api/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "1" },
         body: JSON.stringify({
           messages: [],
           operationId: "stored-operation-1",
@@ -512,6 +512,7 @@ describe("POST /api/chat auth gate", () => {
       expect.any(Map),
     );
     expect(((await res.json()) as any).executionResult).toEqual(executionResult);
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.002706");
   });
 
   it("requires stored-bundle confirmation for an autonomous multi-transaction response", async () => {

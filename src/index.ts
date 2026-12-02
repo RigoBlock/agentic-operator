@@ -42,6 +42,9 @@ import { ensureWebhookRegistered, getWebhookSecret } from "./services/telegram.j
 import { withEnv } from "./services/envContext.js";
 import { validateEnvironmentConfig } from "./services/devMode.js";
 import type { Address } from "viem";
+import { PendingOperation } from "./services/pendingOperation.js";
+
+export { PendingOperation };
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -242,6 +245,7 @@ app.get("/api/health", (c) =>
         "POST /api/oracle/refresh": "$0.0023",
         "GET /api/tools": "$0.0024",
         "POST /api/tools": "unique per registered tool (fallback $0.0025)",
+        "POST /api/delegation/execute": "$0.002706 (dedicated execution)",
       },
     },
   }),
@@ -525,6 +529,13 @@ app.get("/.well-known/api-catalog", (c) => {
       },
       {
         anchor: "https://trader.rigoblock.com/api/tools",
+        "service-desc": [
+          { href: "https://trader.rigoblock.com/openapi.json" },
+        ],
+        type: [{ href: "https://trader.rigoblock.com/.well-known/x402.json" }],
+      },
+      {
+        anchor: "https://trader.rigoblock.com/api/delegation/execute",
         "service-desc": [
           { href: "https://trader.rigoblock.com/openapi.json" },
         ],

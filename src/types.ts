@@ -45,6 +45,8 @@ export interface Env {
 
   // KV namespace (stores per-user vault lists, delegation config, agent wallets)
   KV: KVNamespace;
+  /** Atomic stored-operation confirmation/consume state. Optional in unit tests. */
+  PENDING_OPERATIONS?: DurableObjectNamespace;
 
   // Cloudflare AI binding (configured in wrangler.toml [ai]) — runs catalog models
   // (default: moonshotai/kimi-k3.1-pro-highspeed) directly through Cloudflare AI.
