@@ -15,7 +15,7 @@ import { Hono, type Context } from "hono";
 import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, StreamEvent, ChatMessage } from "../types.js";
 import { processChat } from "../llm/client.js";
 import { getToolX402Price } from "../llm/tools.js";
-import { verifyOperatorAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
+import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 
 import { sanitizeError } from "../config.js";
@@ -43,15 +43,15 @@ import type { Address } from "viem";
  *
  * Returns a dollar string like "$0.0047" for use in Settlement-Overrides header.
  */
-function estimateInferenceCost(
+export function estimateInferenceCost(
   inputMessages: ChatMessage[],
   response: ChatResponse,
 ): string {
-  // Deterministic fast paths execute tools without any LLM call. Charge the
-  // corresponding direct endpoint's fixed price so the settled amount also
-  // identifies the operation. Never estimate "inference" from response size.
-  if (response.finalModel === "tooling" && (response.modelsUsed?.length ?? 0) === 0) {
-    const toolName = response.toolCalls?.[0]?.name || "";
+  // Deterministic fast paths execute tools without any LLM call and use the
+  // selected tool's direct-endpoint price. Most tools share the default price,
+  // so the amount is not a reliable tool identifier; use toolCalls for telemetry.
+  const toolName = response.toolCalls?.[0]?.name;
+  if ((response.modelsUsed?.length ?? 0) === 0 && toolName) {
     return getToolX402Price(toolName);
   }
 
@@ -155,7 +155,7 @@ async function authenticateChatOperator(
   }
 
   if (hasBodyAuth) {
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress || "",
       vaultAddress: effectiveVault,
       authSignature: body.authSignature || "",
@@ -166,7 +166,7 @@ async function authenticateChatOperator(
   }
 
   if (headerAuth && effectiveVault) {
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: headerAuth.address,
       vaultAddress: effectiveVault,
       authSignature: headerAuth.signature,
@@ -222,7 +222,7 @@ chat.post("/", async (c) => {
         );
         const results = outcomes.filter((o) => o.result).map((o) => o.result!);
         const hasFallback = outcomes.some((o) => o.fallbackToManual);
-        const response: ChatResponse = { reply: formatOutcomesMarkdown(outcomes) };
+        const response: ChatResponse = { reply: formatOutcomesMarkdown(outcomes), fallbackToManual: hasFallback || undefined };
         if (results.length === 1) {
           response.executionResult = results[0];
         } else if (results.length > 1) {
@@ -235,6 +235,9 @@ chat.post("/", async (c) => {
         }
         console.error("[chat] Confirm error:", err);
         const message = sanitizeError(err instanceof Error ? err.message : "Internal error");
+        if (err instanceof ExecutionError) {
+          return c.json({ error: message, code: err.code, fallbackToManual: err.fallbackToManual }, 500);
+        }
         return c.json({ error: message }, 500);
       }
     }
@@ -366,7 +369,7 @@ chat.post("/", async (c) => {
                   response.reply,
                   {
                     requestConfirmation: async (txs, ctx) => {
-                      send({ type: "confirmation_required", transactions: txs, reply: ctx.reply });
+                      send({ type: "confirmation_required", transactions: txs, reply: ctx.reply, operationId: ctx.operationId });
                     },
                     onProgress: async (event) => {
                       if (event.type === "start") {
@@ -374,7 +377,9 @@ chat.post("/", async (c) => {
                       }
                     },
                   },
-                  body.confirmExecution ? "autonomous" : undefined,
+                  body.confirmExecution
+                    ? (txList.length === 1 ? "autonomous" : "confirm")
+                    : undefined,
                   requestEnv.requestCache,
                 );
 
@@ -434,7 +439,9 @@ chat.post("/", async (c) => {
     // Handles both single (response.transaction) and multi (response.transactions).
     // The operator's autonomous/confirm preference is read from a unified KV key
     // shared with Telegram; `confirmExecution` in the body acts only as an explicit
-    // override for external API callers.
+    // override for external API callers. A multi-transaction response always requires
+    // the stored-bundle confirmation so one natural-language request cannot silently
+    // broadcast several transactions.
     if (executionMode === "delegated") {
       const txList = response.transactions && response.transactions.length > 0
         ? response.transactions
@@ -454,7 +461,9 @@ chat.post("/", async (c) => {
             // transactions stay in the response and the frontend shows the UI.
             requestConfirmation: async () => { /* no-op */ },
           },
-          body.confirmExecution ? "autonomous" : undefined,
+          body.confirmExecution
+            ? (txList.length === 1 ? "autonomous" : "confirm")
+            : undefined,
           requestEnv.requestCache,
         );
 

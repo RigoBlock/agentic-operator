@@ -37,7 +37,7 @@ export interface TransactionFlowResult {
 export interface ExecutionHooks {
   /** Called when the operator is in confirm mode. The hook should render the
    *  confirmation UI and return promptly; it must NOT execute the transactions. */
-  requestConfirmation(txs: UnsignedTransaction[], ctx: { reply: string }): Promise<void>;
+  requestConfirmation(txs: UnsignedTransaction[], ctx: { reply: string; operationId: string }): Promise<void>;
   /** Optional progress callback during autonomous execution. */
   onProgress?(event: ExecutionProgressEvent): Promise<void>;
   /** Optional completion callback during autonomous execution. */
@@ -229,6 +229,6 @@ export async function runTransactionFlow(
     operatorAddress,
   );
 
-  await hooks.requestConfirmation(executableTxs, { reply: baseReply });
+  await hooks.requestConfirmation(executableTxs, { reply: baseReply, operationId });
   return { kind: "pending_confirmation", transactions, operationId, reply: baseReply };
 }

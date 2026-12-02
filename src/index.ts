@@ -37,6 +37,7 @@ import { createOperatorAuthMiddleware } from "./middleware/operatorAuth.js";
 import { runAllSkills } from "./skills/index.js";
 import { getTwapEvents } from "./skills/twap.js";
 import { processChat } from "./llm/client.js";
+import { DEFAULT_TOOL_X402_PRICE } from "./llm/tools.js";
 import { ensureWebhookRegistered, getWebhookSecret } from "./services/telegram.js";
 import { withEnv } from "./services/envContext.js";
 import { validateEnvironmentConfig } from "./services/devMode.js";
@@ -100,8 +101,8 @@ app.use("*", async (c, next) => {
 });
 
 // x402 payment gate — charges EVERY caller for /api/chat, /api/quotes, /api/tools.
-// No exemptions: the UI pays through the x402 client like any external agent,
-// and Telegram bot traffic never reaches this middleware (in-worker calls).
+// No exemptions: the UI pays through the x402 client like any external agent.
+// Telegram's in-worker calls use the same resource server via telegramBilling.
 app.use("*", createOperatorAuthMiddleware());
 app.use("*", createX402Middleware());
 
@@ -240,7 +241,7 @@ app.get("/api/health", (c) =>
         "GET /api/quote/0x": "$0.0022",
         "POST /api/oracle/refresh": "$0.0023",
         "GET /api/tools": "$0.0024",
-        "POST /api/tools": "$0.0025",
+        "POST /api/tools": "unique per registered tool (fallback $0.0025)",
       },
     },
   }),
@@ -444,17 +445,18 @@ app.get("/.well-known/ai-plugin.json", (c) =>
 function x402EndpointMetadata() {
   const routes = getProtectedRoutes() as Record<string, {
     description?: string;
-    accepts: Array<{ price: string; scheme: string }>;
+    accepts: Array<{ price: string | (() => unknown); scheme: string }>;
   }>;
   return Object.entries(routes).map(([key, config]) => {
     const [method, path] = key.split(" ");
     const accept = config.accepts[0];
+    const price = typeof accept.price === "function" ? DEFAULT_TOOL_X402_PRICE : accept.price;
     return {
       method: method.toLowerCase(),
       path,
       price: accept.scheme === "upto"
-        ? `up to ${accept.price} (billed by actual usage)`
-        : accept.price,
+        ? `up to ${price} (billed by actual usage)`
+        : price,
       description: config.description || "",
     };
   });

@@ -16,8 +16,8 @@
  */
 
 import { Hono } from "hono";
-import type { Env, AppVariables, UnsignedTransaction } from "../types.js";
-import { verifyOperatorAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
+import type { Env, AppVariables } from "../types.js";
+import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
 import {
   prepareDelegation,
   confirmDelegation,
@@ -29,13 +29,11 @@ import {
   getDelegableSelectors,
   checkDelegationOnChain,
   getChainDelegatee,
-  isDelegationActive,
   prepareRevocation,
 } from "../services/delegation.js";
 import { getAgentWalletInfo, syncAgentWallet, deleteAgentWallet } from "../services/agentWallet.js";
 import { SUPPORTED_CHAINS } from "../config.js";
-import { checkAgentBalance, checkPendingTxStatus, executeViaDelegation } from "../services/execution.js";
-import { prepareTransaction } from "../services/transactionPrepare.js";
+import { checkAgentBalance, checkPendingTxStatus, executeStoredSimulation, formatOutcomesMarkdown } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
 import { sanitizeError } from "../config.js";
 import { getTelegramUser, getTelegramUserIdByAddress } from "../services/telegramPairing.js";
@@ -64,7 +62,7 @@ delegation.post("/setup", async (c) => {
     }>();
 
     // Auth gate
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -174,7 +172,7 @@ delegation.post("/confirm", async (c) => {
     }>();
 
     // Auth gate
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -238,7 +236,7 @@ delegation.post("/revoke", async (c) => {
     }>();
 
     // Auth gate
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -456,50 +454,32 @@ delegation.get("/status", async (c) => {
 /**
  * POST /api/delegation/execute
  *
- * Directly execute a pre-built unsigned transaction via the agent wallet.
- * Skips LLM processing entirely — used when the operator has already reviewed
- * and approved the transaction details, so we just broadcast immediately.
+ * Executes a server-stored operation that was prepared and reviewed through the
+ * normal tool safety stack. Arbitrary caller-supplied calldata is not accepted:
+ * it carries no trustworthy quote for Swap Shield validation.
  *
- * The caller-supplied transaction is NOT trusted: before broadcasting it must
- * target the caller's vault and pass the same preparation safety stack as the
- * chat/tools flow (target==vault check, NAV shield, gas estimation).
- *
- * Body: { operatorAddress, vaultAddress, chainId, authSignature, authTimestamp, transaction }
+ * Body: { operatorAddress, vaultAddress, chainId, authSignature, authTimestamp, operationId }
  */
 delegation.post("/execute", async (c) => {
-  // Declare these OUTSIDE the try block so the bundler cannot break catch-block references.
-  // The bundler has a bug where it renames block-scoped try-block variables but misses
-  // references inside catch blocks, causing ReferenceError at runtime → 500.
   let body: {
     operatorAddress: string;
     vaultAddress: string;
     chainId: number;
     authSignature: string;
     authTimestamp: number;
-    transaction: {
-      to: string;
-      data: string;
-      value: string;
-      chainId: number;
-      gas?: string;
-      maxFeePerGas?: `0x${string}`;
-      maxPriorityFeePerGas?: `0x${string}`;
-      description?: string;
-    };
-    /** Optional per-transaction override for sponsored gas */
-    sponsoredGas?: boolean;
+    operationId: string;
   } | undefined;
-  let tx: UnsignedTransaction | undefined;
 
   try {
     body = await c.req.json<typeof body>();
-
-    if (!body || !body.transaction?.to || !body.transaction?.data) {
-      return c.json({ error: "transaction.to and transaction.data are required" }, 400);
+    if (!body?.operationId) {
+      return c.json({
+        error: "operationId is required. Prepare the transaction through chat or the tools endpoint first.",
+        code: "OPERATION_REQUIRED",
+      }, 400);
     }
 
-    // Auth gate
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -507,107 +487,36 @@ delegation.post("/execute", async (c) => {
       preferredChainId: body.chainId,
     });
 
-    // Verify delegation is active on this chain
-    const active = await isDelegationActive(c.env.KV, body.vaultAddress, body.chainId);
-    if (!active) {
-      // Return fallback signal so the frontend can switch to manual wallet signing
-      return c.json({
-        error: `Delegation not active on chain ${body.chainId}. You can sign this transaction directly from your wallet.`,
-        code: "DELEGATION_NOT_ON_CHAIN",
-        fallbackToManual: true,
-        transaction: body.transaction,
-      }, 400);
-    }
-
-    const delegationConfig = await getDelegationConfig(c.env.KV, body.vaultAddress);
-    if (!delegationConfig || !delegationConfig.enabled) {
-      throw new ExecutionError("Delegation not configured. Set up delegation on the vault first.", "DELEGATION_NOT_CONFIGURED");
-    }
-
-    // Execution-time safety stack. This route accepts a caller-supplied unsigned
-    // transaction, so before broadcasting we must enforce the same invariants as
-    // the chat/tools flow: the target MUST be the caller's vault, and the tx must
-    // pass the NAV shield + gas estimation in prepareTransaction.
-    if (body.transaction.to.toLowerCase() !== body.vaultAddress.toLowerCase()) {
-      throw new ExecutionError(
-        "Transaction target must be the vault address. Delegated execution cannot call arbitrary contracts.",
-        "TARGET_NOT_ALLOWED",
-        true,
-      );
-    }
-
-    const prepared = await prepareTransaction(
-      c.env,
-      {
-        vaultAddress: body.vaultAddress as Address,
-        chainId: body.chainId,
-        operatorAddress: body.operatorAddress as Address,
-        operatorVerified: true,
-        executionMode: "delegated",
-      },
-      {
-        to: body.transaction.to as Address,
-        data: body.transaction.data as Hex,
-        value: body.transaction.value || "0x0",
-        chainId: body.transaction.chainId || body.chainId,
-        description: body.transaction.description || "",
-      },
+    const requestEnv: Env = { ...c.env, requestCache: new Map() };
+    const outcomes = await executeStoredSimulation(
+      requestEnv,
+      body.operationId,
+      body.vaultAddress,
+      body.operatorAddress,
+      requestEnv.requestCache,
     );
-
-    tx = prepared.tx;
-    if (!tx) throw new Error("Transaction not built");
-
-    const result = await executeViaDelegation(c.env, tx, body.vaultAddress, body.sponsoredGas);
-    return c.json({ executionResult: result });
+    const results = outcomes.filter(o => o.result).map(o => o.result!);
+    return c.json({
+      message: formatOutcomesMarkdown(outcomes),
+      executionResult: results.length === 1 ? results[0] : undefined,
+      executionResults: results.length > 1 ? results : undefined,
+      fallbackToManual: outcomes.some(o => o.fallbackToManual) || undefined,
+    });
   } catch (err) {
     if (err instanceof AuthError) {
       return c.json({ error: err.message }, err.status as 401 | 403);
     }
     if (err instanceof ExecutionError) {
-      console.error(`[delegation/execute] ExecutionError: code=${err.code} msg=${err.message}`);
-      const statusMap: Record<string, number> = {
-        DELEGATION_NOT_CONFIGURED: 400,
-        DELEGATION_NOT_ON_CHAIN: 400,
-        TARGET_NOT_ALLOWED: 403,
-        METHOD_NOT_ALLOWED: 403,
-        AGENT_NOT_DELEGATED: 403,
-        SIMULATION_FAILED: 422,
-        NAV_SHIELD_BLOCKED: 422,
-        NAV_SHIELD_INCOMPLETE: 422,
-        INSUFFICIENT_BALANCE: 422,
-        AGENT_WALLET_NOT_FOUND: 500,
-        AGENT_WALLET_MISMATCH: 500,
-        SENDER_MISMATCH: 500,
-        AGENT_WALLET_ERROR: 502,
-        GAS_ESTIMATION_FAILED: 502,
-        PREPARATION_FAILED: 502,
-        VAULT_ADDRESS_REQUIRED: 400,
-        SPONSORED_FAILED: 502,
-        EXECUTION_FAILED: 502,
-        RPC_UNAVAILABLE: 502,
-      };
-      const status = statusMap[err.code] || 500;
-      const fallbackCodes = ["DELEGATION_NOT_ON_CHAIN", "METHOD_NOT_ALLOWED", "AGENT_NOT_DELEGATED"];
-      if (fallbackCodes.includes(err.code) || err.fallbackToManual) {
-        return c.json({
-          error: sanitizeError(err.message),
-          code: err.code,
-          fallbackToManual: true,
-          transaction: body?.transaction,
-        }, status as 400 | 403 | 422 | 502);
-      }
-      return c.json({ error: sanitizeError(err.message), code: err.code }, status as any);
+      const status = err.code === "OPERATION_NOT_FOUND" ? 400 : 500;
+      return c.json({
+        error: sanitizeError(err.message),
+        code: err.code,
+        fallbackToManual: err.fallbackToManual || undefined,
+      }, status);
     }
     const errMsg = err instanceof Error ? err.message : String(err);
-    const errStack = err instanceof Error ? err.stack : undefined;
     console.error(`[delegation/execute] UNHANDLED ERROR: ${errMsg}`);
-    if (errStack) console.error(`[delegation/execute] Stack: ${errStack}`);
-    return c.json({
-      error: `Execution error: ${sanitizeError(errMsg)}. Please sign this transaction directly from your wallet.`,
-      code: "UNEXPECTED_ERROR",
-      fallbackToManual: true,
-      transaction: body?.transaction,
-    }, 502);
+    return c.json({ error: sanitizeError(errMsg), code: "UNEXPECTED_ERROR" }, 500);
   }
 });
 
@@ -702,7 +611,7 @@ delegation.post("/settings", async (c) => {
       authTimestamp: number;
     }>();
 
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -756,7 +665,7 @@ delegation.post("/telegram-reset", async (c) => {
       authTimestamp: number;
     }>();
 
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,

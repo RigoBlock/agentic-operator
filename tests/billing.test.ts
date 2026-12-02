@@ -50,6 +50,7 @@ const x402ServerMocks = vi.hoisted(() => {
   return {
     accepts,
     routeExists: vi.fn(() => true),
+    buildRequirements: vi.fn().mockResolvedValue([]),
   };
 });
 
@@ -70,7 +71,7 @@ vi.mock("@x402/core/server", async () => {
         x402ServerMocks.routeExists() ? { config: { resource: "https://trader.rigoblock.com/api/chat", accepts: [] } } : null;
       normalizePaymentOptions = (config: unknown) => (config as { accepts: unknown[] }).accepts;
       ResourceServer = {
-        buildPaymentRequirementsFromOptions: vi.fn().mockResolvedValue([]),
+        buildPaymentRequirementsFromOptions: x402ServerMocks.buildRequirements,
         createPaymentRequiredResponse: vi.fn().mockResolvedValue({
           accepts: x402ServerMocks.accepts,
           resource: { url: "https://trader.rigoblock.com/api/chat" },
@@ -171,6 +172,7 @@ async function authenticate(app: any, env: any): Promise<string> {
 
 beforeEach(() => {
   mockVerifySig.mockReset();
+  x402ServerMocks.buildRequirements.mockClear();
   cdpMocks.getOrCreateAccount.mockReset().mockResolvedValue({ address: BILLING_ADDR });
   cdpMocks.getAccount.mockReset().mockResolvedValue({});
   cdpMocks.signTypedData.mockReset().mockResolvedValue("0x" + "ab".repeat(65));
@@ -199,6 +201,15 @@ describe("price parsing and route requirements", () => {
     expect(r.extra.facilitatorAddress).toBe("0x5E77b1B87D3F9f4B2f7d8C1234567890123456f1");
     expect(r.payTo.toLowerCase()).toBe(PAY_TO.toLowerCase());
     expect(r.asset.toLowerCase()).toBe(USDC_BASE.toLowerCase());
+  });
+
+  it("preserves the toolName query when building direct-tool payment requirements", async () => {
+    await getRouteRequirements(env, "POST", "/api/tools?toolName=deploy_smart_pool");
+
+    const context = x402ServerMocks.buildRequirements.mock.calls[0][1];
+    expect(context.path).toBe("/api/tools");
+    expect(context.adapter.getQueryParam("toolName")).toBe("deploy_smart_pool");
+    expect(context.adapter.getQueryParams()).toEqual({ toolName: "deploy_smart_pool" });
   });
 
   it("rejects unknown routes", async () => {

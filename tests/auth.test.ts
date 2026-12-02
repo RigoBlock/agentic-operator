@@ -104,16 +104,9 @@ describe("verifyOperatorSignatureOnly", () => {
   });
 });
 
-describe("auth session semantics (F3)", () => {
-  // Security model: verification is IDEMPOTENT within the 24h validity
-  // window. The frontend caches one wallet signature per address (localStorage,
-  // 23h) and reuses it for every request — reads AND delegated executions —
-  // so a still-valid (address, signature, timestamp) triple must be accepted
-  // on every presentation. Replay protection comes from the timestamp being
-  // cryptographically bound into the signed message (a captured signature
-  // cannot be replayed with a different/fresher timestamp) and from the
-  // bounded window. Single-use semantics were rejected because they break
-  // the cached session and add no real security.
+describe("low-level signature verification semantics", () => {
+  // Cryptographic verification is stateless. One-time redemption is enforced
+  // separately by verifyOperatorRequestAuth and the session middleware.
 
   async function signFor(account: ReturnType<typeof privateKeyToAccount>, ts: number) {
     const msg = buildAuthMessage(account.address, ts);
@@ -170,10 +163,9 @@ describe("auth session semantics (F3)", () => {
 });
 
 describe("middleware + route double-verification (no consumption side effects)", () => {
-  // A single logical request verifies the same credentials twice — the x402
-  // middleware verifies the X-Auth-* headers, then the route handler calls
-  // verifyOperatorAuth with the same signature. With idempotent verification
-  // this is naturally safe, with or without any request-scope wrapper.
+  // A single logical request verifies the same credentials twice — middleware
+  // verifies the X-Auth-* headers, then the route uses that redemption proof.
+  // The raw cryptographic check itself remains side-effect free.
 
   async function signFor(account: ReturnType<typeof privateKeyToAccount>, ts: number) {
     const msg = buildAuthMessage(account.address, ts);
@@ -209,13 +201,9 @@ describe("middleware + route double-verification (no consumption side effects)",
 });
 
 
-describe("verification is side-effect free (regression: cached-session re-sign loop)", () => {
-  // The production re-authentication loop was caused by verification CONSUMING
-  // the credential (recording it in KV / an in-memory store and rejecting
-  // reuse), while the frontend legitimately re-presents its cached session
-  // signature for 23h. These tests pin the contract: verifying a signature
-  // never writes state, so a valid credential can be presented any number of
-  // times within its window.
+describe("low-level verification is side-effect free", () => {
+  // These tests cover only cryptographic verification. Request-level signature
+  // redemption intentionally writes single-use state in verifyOperatorRequestAuth.
 
   async function signFor(account: ReturnType<typeof privateKeyToAccount>, ts: number) {
     const msg = buildAuthMessage(account.address, ts);

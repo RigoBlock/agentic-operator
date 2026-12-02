@@ -17,6 +17,7 @@ export type DomainKey =
   | "swap"
   | "gmx"
   | "hyperliquid"
+  | "lighter"
   | "lp"
   | "bridge"
   | "staking"
@@ -40,10 +41,10 @@ function detectDomainsFromMessage(message: string): Set<DomainKey> {
     domains.add("swap");
   }
 
-  // Hyperliquid perpetuals — requires the explicit "hyperliquid"/"hyperEVM" keyword
-  // so generic perp phrases keep flowing to GMX. When matched, suppress the GMX
-  // domain: the user named their protocol.
-  if (/\b(hyperliquid|hyperevm|hyper\s*evm|hypercore|hyper\s*core)\b/.test(msg)) {
+  // Named perp protocols take precedence over generic leverage/perp keywords.
+  if (/\blighter\b/.test(msg)) {
+    domains.add("lighter");
+  } else if (/\b(hyperliquid|hyperevm|hyper\s*evm|hypercore|hyper\s*core)\b/.test(msg)) {
     domains.add("hyperliquid");
   } else if (/\b(long|short|perp|perpetual|leverage|\dx|gmx|funding fee|stop.?loss|take.?profit)\b/.test(msg)) {
     domains.add("gmx");
@@ -102,7 +103,8 @@ function hasConcreteIntent(message: string): boolean {
   // Amount + token (e.g. "30 usdt", "1 eth")
   if (/\b\d[\d,]*(?:\.\d+)?\s*[a-z0-9]{2,10}\b/i.test(m)) return true;
   // Explicit action verb
-  if (/\b(swap|buy|sell|bridge|transfer|sync|long|short|stake|unstake|deploy|fund|close|increase|decrease|reduce|open|quote|unwrap|wrap)\b/.test(m)) return true;
+  if (/\b(swap|buy|sell|bridge|transfer|sync|long|short|stake|unstake|deploy|fund|close|increase|decrease|reduce|open|quote|unwrap|wrap|deposit|withdraw|cancel|mint|claim|collect)\b/.test(m)) return true;
+  if (/\b(lighter|hyperliquid|hyperevm|gmx|uniswap)\b/.test(m)) return true;
   // Chain + token combination (e.g. "eth on base")
   if (/\b(ethereum|base|arbitrum|optimism|polygon|bsc|bnb\s+chain|unichain)\b/.test(m) &&
       /\b(usdc|usdt|eth|weth|wbtc|dai|grg|bnb|pol|link|uni|arb|op)\b/.test(m)) return true;
@@ -114,9 +116,9 @@ function hasConcreteIntent(message: string): boolean {
  *
  *  - If the latest message has concrete intent signals (amount/token/verb/chain), it is
  *    treated as a NEW request and only its own domains are returned.
- *  - If the latest message is short/ambiguous (e.g. "yes", "ok", "do it"), non-fallback
- *    domains from recent user turns are inherited so confirmations like "yes" keep GMX
- *    or bridge context alive.
+ *  - If the latest message is short/ambiguous (e.g. "yes", "ok", "do it"), the most
+ *    recent explicit non-fallback domain is inherited so confirmations keep context
+ *    without reviving older protocols.
  */
 export function detectDomains(messages: Array<{ role: string; content: string }>): Set<DomainKey> {
   const userMessages = messages.filter(m => m.role === "user");
@@ -129,13 +131,16 @@ export function detectDomains(messages: Array<{ role: string; content: string }>
     return domains;
   }
 
-  // Ambiguous confirmation/short answer => inherit non-fallback domains from recent user turns.
+  // Ambiguous confirmation/short answer => inherit only the most recent explicit
+  // non-fallback topic. Accumulating several older protocols recreates the same
+  // cross-domain ambiguity that domain filtering is meant to remove.
   const recentUserMessages = userMessages.slice(-4, -1);
-  for (const msg of recentUserMessages) {
-    for (const d of detectDomainsFromMessage(msg.content)) {
-      if (!FALLBACK_DOMAINS.includes(d)) {
-        domains.add(d);
-      }
+  for (let i = recentUserMessages.length - 1; i >= 0; i--) {
+    const inherited = [...detectDomainsFromMessage(recentUserMessages[i].content)]
+      .filter(d => !FALLBACK_DOMAINS.includes(d));
+    if (inherited.length > 0) {
+      for (const d of inherited) domains.add(d);
+      break;
     }
   }
 
@@ -154,7 +159,13 @@ export const DOMAIN_TOOLS: Record<DomainKey, string[]> = {
     "hyperliquid_get_positions", "hyperliquid_get_markets",
     "hyperliquid_deposit", "hyperliquid_limit_order",
     "hyperliquid_cancel_order", "hyperliquid_usd_class_transfer",
-    "hyperliquid_spot_send",
+    "hyperliquid_spot_send", "hyperliquid_get_fills",
+  ],
+  lighter: [
+    "lighter_get_markets", "lighter_get_positions", "lighter_get_orders",
+    "lighter_get_request_status", "lighter_deposit", "lighter_withdraw",
+    "lighter_limit_order", "lighter_market_order", "lighter_cancel_order",
+    "lighter_cancel_all_orders",
   ],
   lp: [
     "get_pool_info", "initialize_pool", "add_liquidity", "remove_liquidity",
@@ -163,6 +174,7 @@ export const DOMAIN_TOOLS: Record<DomainKey, string[]> = {
   bridge: [
     "crosschain_transfer", "crosschain_sync", "get_crosschain_quote",
     "get_aggregated_nav", "get_rebalance_plan", "verify_bridge_arrival",
+    "create_nav_sync", "list_nav_syncs", "cancel_nav_sync",
   ],
   staking: [
     "grg_stake", "grg_unstake", "grg_undelegate_stake",
@@ -274,6 +286,13 @@ INTENT → ARGS:
 - "sell 0.1 BTC at 70000 on hyperliquid" → hyperliquid_limit_order: coin="BTC", side="sell", size="0.1", price="70000"
 - "cancel my BTC order 12345678 on hyperliquid" → hyperliquid_cancel_order: coin="BTC", orderId=12345678
 - "withdraw 250 usdc from hyperliquid" → hyperliquid_usd_class_transfer: amount="250", then hyperliquid_spot_send: amount="250"`,
+
+  lighter: `LIGHTER PERPETUALS (Lighter Devnet, chain 19529 — USDC only):
+- VIEW positions/markets → lighter_get_positions / lighter_get_markets; request status → lighter_get_request_status.
+- DEPOSIT → lighter_deposit (creates the Core account); WITHDRAW → lighter_withdraw.
+- TRADE → lighter_limit_order or lighter_market_order; CANCEL → lighter_cancel_order / lighter_cancel_all_orders.
+- Market IDs: 0 ETH, 1 BTC, 2 SOL, 3 DOGE. Use exact amounts and prices from the request; the tool enforces decimals and minimums.
+- EVM success means Core accepted the request, not that an order filled. Always relay the request ID and status guidance.`,
 
   lp: `UNISWAP V4 LP:
 - Adding liquidity, in order: get_pool_info (discover the pool key) → initialize_pool if uninitialized → add_liquidity with ONE token amount (the backend computes the counterpart; tickRange: "full" | "wide" | "narrow" | "tickLower,tickUpper").

@@ -13,7 +13,7 @@ import {
   autoExecuteMode, setAutoExecuteMode,
   multiStepActive, setMultiStepActive,
   apiHeaders, escapeHtml, getExplorerUrl,
-  captureSessionToken, clearSessionToken,
+  captureSessionToken, clearSessionToken, getSessionToken,
   CHAIN_NAMES, TESTNET_CHAINS_LIST,
   enterStoppingMode, exitStoppingMode, persistChat, restoreChat,
   commandHistory,
@@ -96,10 +96,10 @@ async function sendMessage() {
 
   // Vault owners must sign once per session (24h cache) — proves wallet ownership
   // for delegated execution and vault-specific tools.
-  if (isOwner && !authSignature) {
+  if (isOwner && !authSignature && !getSessionToken()) {
     appendMessage('system', 'Signing authentication…');
     await signAuthMessage();
-    if (!authSignature) {
+    if (!authSignature && !getSessionToken()) {
       appendMessage('system', 'Sign cancelled. Please try again.');
       return;
     }
@@ -332,9 +332,9 @@ async function sendMessage() {
                 confirmationShown = true;
                 updateTypingStatus('Confirmation required');
                 if (txs.length === 1) {
-                  showDelegatedConfirmation(txs[0]);
+                  showDelegatedConfirmation(txs[0], null, event.operationId);
                 } else {
-                  showMultiDelegatedConfirmation(txs);
+                  showMultiDelegatedConfirmation(txs, null, event.operationId);
                 }
               }
             } else if (event.type === 'done') {
@@ -608,7 +608,7 @@ async function handleChatResponse(data, options = {}) {
     // operatorOnly transactions always go through standard wallet modal
     const anyOperatorOnly = txList.some(tx => tx.operatorOnly);
     if (txList.length > 1 && txList.every(isAgentTx)) {
-      showMultiDelegatedConfirmation(txList, fallbackNote);
+      showMultiDelegatedConfirmation(txList, fallbackNote, data.operationId);
     } else if (txList.length > 1) {
       for (const tx of txList) {
         showManualTxCard(tx);
@@ -616,7 +616,7 @@ async function handleChatResponse(data, options = {}) {
     } else if (data.transaction) {
       if (isAgentTx(data.transaction)) {
         // In delegated mode: show in-chat confirmation instead of wallet modal
-        showDelegatedConfirmation(data.transaction, fallbackNote);
+        showDelegatedConfirmation(data.transaction, fallbackNote, data.operationId);
       } else {
         showTransactionModal(data.transaction);
       }

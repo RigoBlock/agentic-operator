@@ -19,8 +19,13 @@ vi.mock("openai", () => ({
 import { processChat, tryFastPathToolMenu } from "../src/llm/client.js";
 import type { Env, RequestContext } from "../src/types.js";
 
-function toolCallCompletion(name: string, args: Record<string, unknown>) {
+function toolCallCompletion(
+  name: string,
+  args: Record<string, unknown>,
+  usage?: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details: { cached_tokens: number } },
+) {
   return {
+    usage,
     choices: [{
       message: {
         role: "assistant",
@@ -46,7 +51,11 @@ const ctx = {
 describe("get_tool_menu via processChat", () => {
   it("returns toolCards metadata on the self-contained response", async () => {
     mockCreate.mockResolvedValueOnce(
-      toolCallCompletion("get_tool_menu", { category: "hyperliquid" }),
+      toolCallCompletion(
+        "get_tool_menu",
+        { category: "hyperliquid" },
+        { prompt_tokens: 1200, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 200 } },
+      ),
     );
 
     const result = await processChat({} as Env, [{ role: "user", content: "open the hyperliquid menu for me" }], ctx);
@@ -59,6 +68,25 @@ describe("get_tool_menu via processChat", () => {
     expect(cards.map((c) => c.toolName)).toContain("hyperliquid_deposit");
     // Only one LLM round: the self-contained path must short-circuit the follow-up call
     expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(result.usage).toEqual({ inputTokens: 1200, cachedInputTokens: 200, outputTokens: 80 });
+    const offeredTools = mockCreate.mock.calls[0][0].tools.map((tool: any) => tool.function.name);
+    expect(offeredTools).toContain("hyperliquid_get_positions");
+    expect(offeredTools).toContain("lighter_get_positions");
+    expect(offeredTools).toContain("gmx_get_positions");
+  });
+
+  it("offers Lighter tools for a Lighter request and preserves missing usage as undefined", async () => {
+    mockCreate.mockReset();
+    mockCreate.mockResolvedValueOnce(toolCallCompletion("get_tool_menu", { category: "lighter" }));
+
+    const result = await processChat({} as Env, [{ role: "user", content: "open the lighter menu for me" }], ctx);
+
+    expect(result.usage).toBeUndefined();
+    const offeredTools = mockCreate.mock.calls[0][0].tools.map((tool: any) => tool.function.name);
+    expect(offeredTools).toContain("lighter_get_positions");
+    expect(offeredTools).toContain("lighter_limit_order");
+    expect(offeredTools).toContain("hyperliquid_get_positions");
+    expect(offeredTools).toContain("build_vault_swap");
   });
 });
 

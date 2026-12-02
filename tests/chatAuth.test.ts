@@ -18,15 +18,17 @@ const {
   mockProcessChat,
   mockExecuteStoredSimulation,
   mockFormatOutcomesMarkdown,
+  mockRunTransactionFlow,
 } = vi.hoisted(() => ({
   mockVerifyOperatorAuth: vi.fn(),
   mockProcessChat: vi.fn(),
   mockExecuteStoredSimulation: vi.fn(),
   mockFormatOutcomesMarkdown: vi.fn(),
+  mockRunTransactionFlow: vi.fn(),
 }));
 
 vi.mock("../src/services/auth.js", () => ({
-  verifyOperatorAuth: mockVerifyOperatorAuth,
+  verifyOperatorRequestAuth: mockVerifyOperatorAuth,
   AuthError: class AuthError extends Error {
     status: number;
     constructor(message: string, status: number) {
@@ -48,7 +50,7 @@ vi.mock("../src/services/execution.js", () => ({
 }));
 
 vi.mock("../src/services/transactionFlow.js", () => ({
-  runTransactionFlow: vi.fn(),
+  runTransactionFlow: mockRunTransactionFlow,
   getExecutionModePreference: vi.fn(),
   setExecutionModePreference: vi.fn(),
 }));
@@ -124,6 +126,7 @@ describe("POST /api/chat auth gate", () => {
 
     expect(res.status).toBe(200);
     expect(mockVerifyOperatorAuth).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         operatorAddress: ATTACKER_ADDRESS,
         vaultAddress: VICTIM_VAULT,
@@ -232,6 +235,7 @@ describe("POST /api/chat auth gate", () => {
 
     expect(res.status).toBe(200);
     expect(mockVerifyOperatorAuth).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         operatorAddress: VICTIM_ADDRESS,
         vaultAddress: VICTIM_VAULT,
@@ -349,6 +353,39 @@ describe("POST /api/chat auth gate", () => {
     }
   });
 
+  it("does not charge a phantom direct-tool price when no tool was called", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    mockProcessChat.mockResolvedValue({
+      reply: "Yes, I can prepare a NAV sync.",
+      toolCalls: [],
+      modelsUsed: [],
+      finalModel: "tooling",
+    } as ChatResponse);
+    const app = createApp();
+    const res = await app.request(
+      "/api/chat",
+      {
+        method: "POST",
+        headers: {
+          "x-operator-address": ATTACKER_ADDRESS,
+          "x-auth-signature": "0x1234",
+          "x-auth-timestamp": String(Date.now()),
+          "x-simulate-x402-paid": "1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "can you sync NAV?" }],
+          chainId: CHAIN_ID,
+          vaultAddress: VICTIM_VAULT,
+        }),
+      },
+      { KV: createMockKV() } as Env,
+    );
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0030");
+  });
+
   it("returns JSON with the actual Settlement-Overrides amount for a paid stream request", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     mockProcessChat.mockResolvedValue({
@@ -436,5 +473,83 @@ describe("POST /api/chat auth gate", () => {
     );
     expect(res.status).toBe(403);
     expect(mockProcessChat).not.toHaveBeenCalled();
+  });
+
+  it("executes only the stored operation without replaying chat history", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    const executionResult = { confirmed: true, txHash: "0xabc" };
+    mockExecuteStoredSimulation.mockResolvedValue([
+      { tx: { description: "Displayed swap" }, result: executionResult },
+    ]);
+    mockFormatOutcomesMarkdown.mockReturnValue("Displayed swap confirmed");
+
+    const app = createApp();
+    const res = await app.request(
+      "/api/chat",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [],
+          operationId: "stored-operation-1",
+          chainId: CHAIN_ID,
+          vaultAddress: VICTIM_VAULT,
+          operatorAddress: VICTIM_ADDRESS,
+          authSignature: "0x5678",
+          authTimestamp: Date.now(),
+        }),
+      },
+      { KV: createMockKV() } as Env,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockProcessChat).not.toHaveBeenCalled();
+    expect(mockExecuteStoredSimulation).toHaveBeenCalledWith(
+      expect.anything(),
+      "stored-operation-1",
+      VICTIM_VAULT,
+      VICTIM_ADDRESS,
+      expect.any(Map),
+    );
+    expect(((await res.json()) as any).executionResult).toEqual(executionResult);
+  });
+
+  it("requires stored-bundle confirmation for an autonomous multi-transaction response", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    const transactions = [
+      { description: "First transaction", chainId: CHAIN_ID },
+      { description: "Second transaction", chainId: CHAIN_ID },
+    ];
+    mockProcessChat.mockResolvedValue({ reply: "Two transactions ready", transactions } as ChatResponse);
+    mockRunTransactionFlow.mockResolvedValue({
+      kind: "pending_confirmation",
+      transactions,
+      operationId: "stored-operation-2",
+      reply: "Two transactions ready",
+    });
+
+    const app = createApp();
+    const res = await app.request(
+      "/api/chat",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "do it" }],
+          chainId: CHAIN_ID,
+          vaultAddress: VICTIM_VAULT,
+          operatorAddress: VICTIM_ADDRESS,
+          authSignature: "0x5678",
+          authTimestamp: Date.now(),
+          executionMode: "delegated",
+          confirmExecution: true,
+        }),
+      },
+      { KV: createMockKV() } as Env,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockRunTransactionFlow.mock.calls[0][6]).toBe("confirm");
+    expect(((await res.json()) as any).operationId).toBe("stored-operation-2");
   });
 });

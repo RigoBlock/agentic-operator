@@ -14,15 +14,34 @@
  * strategy lists) are NOT given to the LLM so a prompt-injected agent cannot
  * change safety settings even inside a verified operator session.
  */
-/** Default direct-tool invocation price (POST /api/tools). */
+/** Fallback for unregistered future tools; every registered tool has a unique price. */
 export const DEFAULT_TOOL_X402_PRICE = "$0.0025";
 
-/** Fixed x402 price declared by the tool itself, or the direct-tool default. */
+const SKILL_TOOL_X402_PRICES: Record<string, string> = {
+  create_twap_order: "$0.002700",
+  cancel_twap_order: "$0.002701",
+  list_twap_orders: "$0.002702",
+  create_nav_sync: "$0.002703",
+  list_nav_syncs: "$0.002704",
+  cancel_nav_sync: "$0.002705",
+};
+
+function microUsdcPrice(micro: bigint): string {
+  const whole = micro / 1_000_000n;
+  const fraction = (micro % 1_000_000n).toString().padStart(6, "0");
+  return `$${whole}.${fraction}`;
+}
+
+/** Fixed x402 price declared by the tool, or its unique catalog-assigned price. */
 export function getToolX402Price(toolName: string): string {
-  const def = TOOL_DEFINITIONS.find((d) => d.function.name === toolName) as
-    | { function: { x402Price?: string } }
-    | undefined;
-  return def?.function.x402Price || DEFAULT_TOOL_X402_PRICE;
+  const index = TOOL_DEFINITIONS.findIndex((d) => d.function.name === toolName);
+  if (index >= 0) {
+    const explicit = (TOOL_DEFINITIONS[index].function as { x402Price?: string }).x402Price;
+    // Catalog order is append-only for pricing stability: existing assignments
+    // increase by one micro-USDC, never reshuffling older tools' identities.
+    return explicit || microUsdcPrice(2500n + BigInt(index));
+  }
+  return SKILL_TOOL_X402_PRICES[toolName] || DEFAULT_TOOL_X402_PRICE;
 }
 
 export const TOOL_DEFINITIONS = [

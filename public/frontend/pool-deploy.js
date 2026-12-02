@@ -2,7 +2,7 @@ import {
   connectedAddress,
   currentChainId, activeProvider, CHAIN_NAMES,
   MAINNET_CHAINS_LIST, TESTNET_CHAINS_LIST,
-  authSignature,
+  authSignature, getSessionToken,
 } from './state.js';
 
 import { ensureWalletChain, closeModal, signAuthMessage } from './wallet.js';
@@ -114,10 +114,10 @@ async function deploySmartPool() {
   try {
     // The tools route proves operator identity from the session auth headers;
     // the deploy flow has no vault yet, so make sure the auth signature exists.
-    if (!authSignature) {
+    if (!authSignature && !getSessionToken()) {
       statusEl.textContent = 'Signing authentication…';
       await signAuthMessage();
-      if (!authSignature) {
+      if (!authSignature && !getSessionToken()) {
         statusEl.style.color = 'var(--muted)';
         statusEl.textContent = 'Sign cancelled. Please try again.';
         return;

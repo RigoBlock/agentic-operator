@@ -18,6 +18,8 @@ import { verifyMessage, isAddress, sha256, type Address, type Hex } from "viem";
 import { isVaultOwner } from "./vault.js";
 import { SUPPORTED_CHAINS, TESTNET_CHAINS } from "../config.js";
 import { getEnv } from "./envContext.js";
+import type { Context } from "hono";
+import type { AppVariables, Env } from "../types.js";
 
 const AUTH_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -27,13 +29,12 @@ const AUTH_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
 // (KV-gated; without KV the legacy replayable-behavior remains, dev only).
 // The raw (address, signature, timestamp) triple alone no longer skips
 // payment in production: a captured signature yields nothing once redeemed.
-// Sessions are bound to a salted hash of (IP, User-Agent) so a token minted
-// for one network is not usable from another — roaming clients just re-sign.
-// Redemption is idempotent per network so concurrent page-load requests with
-// the same fresh signature all resolve to the same session; the same
-// signature presented from a DIFFERENT network is rejected (401, re-sign).
+// Sessions are bound to a salted hash of (device ID, User-Agent). Header
+// redemption is idempotent per device for concurrent page-load requests; raw
+// body signatures are accepted once and never reissued.
 
 const SESSION_TTL_SEC = 24 * 60 * 60;
+const AUTH_SESSION_VERSION = 3;
 const SESSION_KV_PREFIX = "sess:";
 const REDEEM_KV_PREFIX = "sess-redeem:";
 
@@ -64,6 +65,7 @@ interface SessionRecord {
   address: string;
   networkHash: string;
   createdAt: number;
+  version: number;
 }
 
 export async function mintSessionToken(
@@ -78,6 +80,7 @@ export async function mintSessionToken(
     address: operatorAddress.toLowerCase(),
     networkHash,
     createdAt: Date.now(),
+    version: AUTH_SESSION_VERSION,
   };
   await kv.put(SESSION_KV_PREFIX + sha256(token), JSON.stringify(record), {
     expirationTtl: SESSION_TTL_SEC,
@@ -102,7 +105,7 @@ export async function verifySessionToken(
   } catch {
     return null;
   }
-  if (!record || !record.address) return null;
+  if (!record || !record.address || record.version !== AUTH_SESSION_VERSION) return null;
   if (record.networkHash && record.networkHash !== networkHash) return null;
   return { address: record.address };
 }
@@ -131,6 +134,7 @@ export async function redeemSignatureForSession(
   authTimestamp: number,
   networkHash: string,
   mint: () => Promise<string>,
+  allowReissue = true,
 ): Promise<RedemptionResult> {
   const now = Date.now();
   const remainingMs = authTimestamp + AUTH_EXPIRY_MS - now;
@@ -138,6 +142,9 @@ export async function redeemSignatureForSession(
   const rKey = REDEEM_KV_PREFIX + sha256(authSignature as Hex);
   const existing = await kv.get<RedemptionRecord>(rKey, "json");
   if (existing?.sessionToken) {
+    if (!allowReissue) {
+      throw new AuthError("Signature already used. Authenticate with the issued session token or sign again.", 401);
+    }
     if (existing.networkHash === networkHash) {
       return { status: "reissued", token: existing.sessionToken };
     }
@@ -158,16 +165,8 @@ const ownershipCache = new Map<string, number>();
 const OWNERSHIP_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 /**
- * Verification is IDEMPOTENT within the signature's validity window: the
- * frontend caches one wallet signature per address (localStorage, 23h) and
- * reuses it for every request, including delegated executions — so a still
- * valid (address, signature, timestamp) triple must be accepted on every
- * presentation. Replay protection comes from the cryptographic binding of the
- * timestamp into the signed message (a captured signature cannot be presented
- * with a different or fresher timestamp) and from the bounded 24h window.
- * Single-use semantics were tried and rejected: they break the cached session
- * and add no real security, since only the keyholder can mint a fresh
- * credential anyway.
+ * Cryptographic signature/ownership verification only. Route handlers must use
+ * verifyOperatorRequestAuth so raw signatures are also redeemed exactly once.
  */
 
 /**
@@ -185,6 +184,7 @@ export function buildAuthMessage(_address: string, timestamp?: number): string {
       "Welcome to Rigoblock Operator",
       "",
       "Sign this message to verify your wallet and access your smart pool assistant.",
+      `Session version: ${AUTH_SESSION_VERSION}`,
       "",
       `Timestamp: ${timestamp}`,
     ].join("\n");
@@ -269,7 +269,7 @@ async function _verifyOperatorSignature(
 
 /**
  * Lightweight signature verification — returns boolean instead of throwing.
- * Used by x402 middleware to skip payment for authenticated operators.
+ * Used by operator-auth middleware before session redemption.
  *
  * The client-facing 401 is intentionally generic; the real rejection reason is
  * logged server-side (worker contexts only) so misconfigurations and regressions
@@ -317,6 +317,58 @@ export async function verifyOperatorAuth(params: AuthParams): Promise<void> {
   }
 
   await checkVaultOwnership(operatorAddress, vaultAddress as Address, params.preferredChainId);
+}
+
+/**
+ * Request-level operator auth. Middleware-authenticated requests use their
+ * session/redemption proof only. Raw body signatures are verified, redeemed
+ * once for a device-bound session, and rejected on every later presentation.
+ */
+export async function verifyOperatorRequestAuth(
+  c: Context<{ Bindings: Env; Variables: AppVariables }>,
+  params: AuthParams,
+): Promise<void> {
+  const headerAuth = c.get("operatorAuth");
+  if (headerAuth) {
+    if (headerAuth.address.toLowerCase() !== params.operatorAddress.toLowerCase()) {
+      throw new AuthError("Operator address does not match the authenticated session.", 401);
+    }
+    await verifyOperatorOwnership({
+      operatorAddress: headerAuth.address,
+      vaultAddress: params.vaultAddress,
+      preferredChainId: params.preferredChainId,
+    });
+    return;
+  }
+
+  await verifyOperatorAuth(params);
+  if (!c.env.KV) return;
+
+  const rawDeviceId = c.req.header("x-device-id") || "";
+  const deviceId = /^0x[0-9a-fA-F]{32}$/.test(rawDeviceId) ? rawDeviceId.toLowerCase() : "";
+  const networkHash = computeNetworkHash(deviceId, c.req.header("user-agent") || "");
+  const redemption = await redeemSignatureForSession(
+    c.env.KV,
+    params.authSignature,
+    params.authTimestamp,
+    networkHash,
+    () => mintSessionToken(c.env.KV, params.operatorAddress, networkHash),
+    false,
+  );
+  if (redemption.status === "network-mismatch") {
+    throw new AuthError("Signature already used. Please sign again to authenticate this device.", 401);
+  }
+  c.set("operatorAuthVerified", true);
+  c.set("operatorAuth", {
+    address: params.operatorAddress,
+    signature: params.authSignature,
+    timestamp: params.authTimestamp,
+  });
+  c.header("X-Session-Token", redemption.token);
+  c.header(
+    "Set-Cookie",
+    `rb_session=${redemption.token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_SEC}`,
+  );
 }
 
 /**

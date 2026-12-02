@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectDomains } from "../src/llm/prompts.js";
+import { detectDomains, DOMAIN_TOOLS } from "../src/llm/prompts.js";
 
 describe("detectDomains", () => {
   it("classifies a plain swap as swap only (no GMX leak)", () => {
@@ -95,5 +95,35 @@ describe("detectDomains", () => {
     const domains = detectDomains([{ role: "user", content: "30 usdt with eth on base" }]);
     expect(domains.has("swap")).toBe(true);
     expect(domains.has("bridge")).toBe(false);
+  });
+
+  it("routes Lighter reads to the Lighter domain without inheriting old protocols", () => {
+    const domains = detectDomains([
+      { role: "user", content: "Long ETH on Hyperliquid" },
+      { role: "assistant", content: "Prepared." },
+      { role: "user", content: "show my Lighter positions" },
+    ]);
+    expect(domains.has("lighter")).toBe(true);
+    expect(domains.has("hyperliquid")).toBe(false);
+    expect(domains.has("gmx")).toBe(false);
+  });
+
+  it("inherits only the latest explicit protocol for an ambiguous follow-up", () => {
+    const domains = detectDomains([
+      { role: "user", content: "Long ETH on GMX" },
+      { role: "assistant", content: "Prepared." },
+      { role: "user", content: "Long ETH on Hyperliquid" },
+      { role: "assistant", content: "Prepared." },
+      { role: "user", content: "yes, do it" },
+    ]);
+    expect(domains.has("hyperliquid")).toBe(true);
+    expect(domains.has("gmx")).toBe(false);
+    expect(domains.has("lighter")).toBe(false);
+  });
+
+  it("keeps Hyperliquid fills in the Hyperliquid prompt guidance", () => {
+    const domains = detectDomains([{ role: "user", content: "show my Hyperliquid fills" }]);
+    expect(domains.has("hyperliquid")).toBe(true);
+    expect(DOMAIN_TOOLS.hyperliquid).toContain("hyperliquid_get_fills");
   });
 });

@@ -866,6 +866,21 @@ async function callOpenAICompat(
   }, params.tools, onStreamEvent);
 }
 
+const UNBACKED_EXECUTION_REPLY = "I couldn't prepare the requested transaction, so nothing was executed. Please repeat the request and I'll prepare it for confirmation.";
+
+export function hasExecutionClaim(text: string): boolean {
+  return (
+    /\bI(?:'ve| have)?\s+(?:successfully\s+)?(?:executed|submitted|broadcast(?:ed)?|confirmed)\b/i.test(text) ||
+    /\b(?:transaction|trade|swap|order|bridge|transfer)\b.{0,60}\b(?:executed|submitted|broadcast(?:ed)?|confirmed)\b/i.test(text) ||
+    /\b(?:executed|submitted|broadcast(?:ed)?|confirmed)\b.{0,60}\b(?:transaction|trade|swap|order|bridge|transfer)\b/i.test(text) ||
+    /\bexecution (?:is )?complete\b/i.test(text)
+  );
+}
+
+export function guardUnbackedExecutionReply(text: string): string {
+  return hasExecutionClaim(text) ? UNBACKED_EXECUTION_REPLY : text;
+}
+
 /**
  * Process a chat request: send to LLM, handle tool calls, return response.
  * If a tool call produces an unsigned transaction, it's included in the response
@@ -905,6 +920,8 @@ export async function processChat(
   // Token usage accumulated across every LLM call in this request (first call +
   // multi-round tool loop), reported on the ChatResponse for settlement pricing.
   const usageAcc = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
+  let usageReported = false;
+  const usageResponse = () => usageReported ? { ...usageAcc } : undefined;
 
   if (ctx.aiApiKey) {
     // User provided their own key (OpenRouter, OpenAI, etc.)
@@ -944,6 +961,7 @@ export async function processChat(
       : await callOpenAICompat(openai!, params, onStreamEvent);
     const u = (response as any).usage;
     if (u) {
+      usageReported = true;
       usageAcc.inputTokens += u.prompt_tokens ?? 0;
       usageAcc.cachedInputTokens += u.prompt_tokens_details?.cached_tokens ?? 0;
       usageAcc.outputTokens += u.completion_tokens ?? 0;
@@ -982,12 +1000,9 @@ export async function processChat(
   const skillPrompts = getSkillSystemPrompt();
   const systemPrompt = buildSystemPrompt(detectedDomains, skillPrompts || undefined);
 
-  // Expose the full agent tool catalog to the LLM on every turn. Deterministic
-  // fast paths handle the common explicit commands; when the request reaches the
-  // LLM it is ambiguous or multi-step, and the model needs the freedom to select
-  // the right tool from the whole catalog rather than being constrained by a
-  // regex-guessed domain. Safety-relevant tools (slippage/shield toggles) remain
-  // excluded from the agent catalog in AGENT_TOOL_DEFINITIONS.
+  // The LLM chooses from the full agent catalog. Domain detection only selects
+  // prompt guidance; it must not pre-empt tool selection by hiding definitions.
+  // Safety-relevant operator settings remain excluded from AGENT_TOOL_DEFINITIONS.
   const TOOL_DEFINITIONS = ALL_AGENT_TOOL_DEFINITIONS;
 
 
@@ -1207,7 +1222,8 @@ ${executionModeNote}${contextDocsBlock}`;
   // are present, so this is a no-op for the default path.
   // SKIP text that's just a JSON tool call recommendation — it's noise, not analysis.
   const firstCallText = choice.message.content?.trim();
-  if (firstCallText && !looksLikeToolCallText(firstCallText)) {
+  const hasFirstCallTools = (choice.message.tool_calls?.length ?? 0) > 0;
+  if (firstCallText && !looksLikeToolCallText(firstCallText) && (hasFirstCallTools || !hasExecutionClaim(firstCallText))) {
     onStreamEvent?.({ type: "text", content: firstCallText });
   }
   let orchestrationReasoning: string = reasoning ||
@@ -1334,6 +1350,7 @@ ${executionModeNote}${contextDocsBlock}`;
               reasoning: orchestrationReasoning,
               modelsUsed,
               finalModel: "tooling",
+              usage: usageResponse(),
             };
           }
 
@@ -1416,6 +1433,7 @@ ${executionModeNote}${contextDocsBlock}`;
               reasoning: orchestrationReasoning,
               modelsUsed,
               finalModel: "tooling",
+              usage: usageResponse(),
             };
           }
         }
@@ -1442,6 +1460,7 @@ ${executionModeNote}${contextDocsBlock}`;
                 reasoning: orchestrationReasoning,
                 modelsUsed,
                 finalModel: "tooling",
+                usage: usageResponse(),
               };
             }
           } else {
@@ -1484,6 +1503,7 @@ ${executionModeNote}${contextDocsBlock}`;
           reasoning: orchestrationReasoning,
           modelsUsed,
           finalModel: "tooling",
+          usage: usageResponse(),
         };
         onStreamEvent?.({ type: "done", response: result });
         return result;
@@ -1503,6 +1523,7 @@ ${executionModeNote}${contextDocsBlock}`;
           reasoning: orchestrationReasoning,
           modelsUsed,
           finalModel: "tooling",
+          usage: usageResponse(),
         };
       }
 
@@ -1520,6 +1541,7 @@ ${executionModeNote}${contextDocsBlock}`;
           reasoning: orchestrationReasoning,
           modelsUsed,
           finalModel: "tooling",
+          usage: usageResponse(),
         };
       }
 
@@ -1569,7 +1591,7 @@ ${executionModeNote}${contextDocsBlock}`;
           reasoning: orchestrationReasoning,
           modelsUsed,
           finalModel,
-          usage: { ...usageAcc },
+          usage: usageResponse(),
         };
       }
     }
@@ -1585,19 +1607,20 @@ ${executionModeNote}${contextDocsBlock}`;
       reasoning: orchestrationReasoning,
       modelsUsed,
       finalModel: "orchestrator",
-      usage: { ...usageAcc },
+      usage: usageResponse(),
     };
   }
 
-  // No tool calls — direct response
+  // No tool calls — direct response. Without a tool result or transaction there
+  // is no execution evidence, so never let the model claim an on-chain action.
   finalModel = llmModel;
   return {
-    reply: choice.message.content || "",
+    reply: guardUnbackedExecutionReply(choice.message.content || ""),
     toolCalls: [],
     reasoning,
     modelsUsed,
     finalModel,
-    usage: { ...usageAcc },
+    usage: usageResponse(),
   };
 }
 

@@ -90,9 +90,9 @@ export function setTopUpHandler(fn) {
  * fetch() that pays from the deposit. The operator is prompted to top up
  * only when the deposit cannot cover a call.
  */
-// Most expensive single call (chat, upto $0.20). Everything else is ≤ $0.0025.
+// Most expensive single call (chat, upto $0.20). Registered tools are ≤ $0.003.
 function maxCostForPath(path) {
-  return path.startsWith('/api/chat') ? 0.2 : 0.0025;
+  return path.startsWith('/api/chat') ? 0.2 : 0.003;
 }
 
 export async function fetchWithPayment(url, options = {}) {

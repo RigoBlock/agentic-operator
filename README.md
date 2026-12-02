@@ -144,10 +144,10 @@ External AI agents pay for API access via [x402](https://x402.org) — USDC micr
 | `/api/quote/0x` | GET | $0.0022 | 0x API quote with oracle enrichment |
 | `/api/oracle/refresh` | POST | $0.0023 | Oracle price-feed refresh transaction builder |
 | `/api/tools` | GET | $0.0024 | Tool catalog with JSON schemas |
-| `/api/tools?toolName={name}` | POST | $0.0025 | Direct tool execution |
+| `/api/tools?toolName={name}` | POST | unique per tool ($0.0025 fallback) | Direct tool execution |
 | `/api/chat` | POST | up to $0.20 | AI-powered DeFi response (billed by usage) |
 
-Browser and Telegram requests are exempt from x402 (same-origin / webhook).
+Browser, Telegram, and external-agent requests all pay through x402. Each operator prefunds a deterministic billing wallet with USDC on Base; the worker signs a normal payment from that deposit for every browser or Telegram chat/tool call, then verifies and settles it through the facilitator. Telegram's webhook is public only at the transport layer—its in-worker paid calls follow the same rule, and insufficient funds block the request.
 
 See [AGENTS.md](AGENTS.md) for the full external agent integration guide.
 

@@ -21,7 +21,7 @@
  */
 
 import { Hono, type Context } from "hono";
-import type { Env, ChatMessage, RequestContext, ChatResponse, TelegramConversation, UnsignedTransaction, ToolCallResult } from "../types.js";
+import type { Env, AppVariables, ChatMessage, RequestContext, ChatResponse, TelegramConversation, UnsignedTransaction, ToolCallResult } from "../types.js";
 import { formatUnits, type Address } from "viem";
 import { processChat, executeToolCall, toolLabel, type ToolResult } from "../llm/client.js";
 import {
@@ -76,14 +76,22 @@ import {
   createPairingCode,
   getTelegramUserIdByAddress,
 } from "../services/telegramPairing.js";
-import { verifyOperatorAuth, AuthError } from "../services/auth.js";
+import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { isDevEscapeHatchEnabled } from "../services/devMode.js";
 import { getVaultInfo } from "../services/vault.js";
 import { resolveHlAssetIndex } from "../services/hyperliquid.js";
 import { SUPPORTED_CHAINS, TESTNET_CHAINS, sanitizeError } from "../config.js";
 import type { TelegramVaultLink } from "../types.js";
+import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
+import { estimateInferenceCost } from "./chat.js";
+import {
+  prepareTelegramPayment,
+  runTelegramPaid,
+  settleTelegramPayment,
+  telegramPaymentErrorMessage,
+} from "../services/telegramBilling.js";
 
-const telegram = new Hono<{ Bindings: Env }>();
+const telegram = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 /** Strip accidental tool-name prefixes like [build_vault_swap]: from LLM/tool output. */
 function stripToolPrefix(text: string): string {
@@ -897,7 +905,7 @@ telegram.post("/unpair", async (c) => {
     }>();
 
     // Verify the caller is actually the vault owner
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -943,7 +951,7 @@ telegram.post("/pair", async (c) => {
     }>();
 
     // Verify the caller is actually the vault owner
-    await verifyOperatorAuth({
+    await verifyOperatorRequestAuth(c, {
       operatorAddress: body.operatorAddress,
       vaultAddress: body.vaultAddress,
       authSignature: body.authSignature,
@@ -987,14 +995,14 @@ telegram.post("/pair", async (c) => {
 // Exposed as both GET and POST to avoid Cloudflare WAF blocking bare POSTs.
 // Protected: requires CDP_WALLET_SECRET as query param or X-Admin-Secret header.
 
-function verifyAdminSecret(c: Context<{ Bindings: Env }>): boolean {
+function verifyAdminSecret(c: Context<{ Bindings: Env; Variables: AppVariables }>): boolean {
   const secret = c.env.CDP_WALLET_SECRET;
   if (!secret) return false;
   const provided = c.req.query("secret") || c.req.header("x-admin-secret") || "";
   return provided === secret;
 }
 
-const setupHandler = async (c: Context<{ Bindings: Env }>) => {
+const setupHandler = async (c: Context<{ Bindings: Env; Variables: AppVariables }>) => {
   if (!verifyAdminSecret(c)) return c.json({ error: "Unauthorized" }, 401);
 
   const token = c.env.TELEGRAM_BOT_TOKEN;
@@ -1589,6 +1597,13 @@ async function handleMessage(
       return progressChain;
     };
 
+    const telegramPayment = await prepareTelegramPayment(
+      env,
+      vault.operatorAddress || user.operatorAddress,
+      "POST",
+      "/api/chat",
+    );
+    const billingInputMessages = [...conv.messages] as ChatMessage[];
     const response: ChatResponse = await processChat(
       requestEnv,
       conv.messages as ChatMessage[],
@@ -1871,12 +1886,15 @@ async function handleMessage(
       }
     }
     await saveConversation(env.KV, userId, conv);
+    await settleTelegramPayment(env, telegramPayment, {
+      [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount: estimateInferenceCost(billingInputMessages, response) }),
+    });
 
   } catch (err) {
     clearInterval(typingInterval);
     console.error("[telegram] processChat error:", err);
     const rawMsg = err instanceof Error ? err.message : "Unknown error";
-    const safeMsg = sanitizeError(rawMsg);
+    const safeMsg = telegramPaymentErrorMessage(err) ?? sanitizeError(rawMsg);
     // Surface the FULL revert reason — a hard mid-word cut here previously hid the
     // actionable tail (e.g. "…revert on-chain: The cont…") from users.
     await sendMessage(token, chatId, `⚠️ Error: ${escapeHtml(truncateForDisplay(safeMsg))}`);
@@ -1973,12 +1991,18 @@ async function handleCallbackQuery(
     };
 
     try {
-      const toolResult = await executeToolCall(env, ctx, direct.toolName, direct.args);
+      const toolResult = await runTelegramPaid(
+        env,
+        vault.operatorAddress || user.operatorAddress,
+        "POST",
+        `/api/tools?toolName=${encodeURIComponent(direct.toolName)}`,
+        () => executeToolCall(env, ctx, direct.toolName, direct.args),
+      );
       await sendDirectToolResult(env, token, userId, chatId, ctx, toolResult, text);
     } catch (err) {
       console.error("[telegram] direct tool error:", err);
       const rawMsg = err instanceof Error ? err.message : "Unknown error";
-      const safeMsg = sanitizeError(rawMsg);
+      const safeMsg = telegramPaymentErrorMessage(err) ?? sanitizeError(rawMsg);
       await sendMessage(token, chatId, `⚠️ ${escapeHtml(truncateForDisplay(safeMsg))}`);
     }
     return;
@@ -2020,6 +2044,21 @@ async function handleCallbackQuery(
     const operationId = storedWrapper.operationId;
     const storedAt: number | undefined = storedWrapper.createdAt;
 
+    let telegramPayment: Awaited<ReturnType<typeof prepareTelegramPayment>>;
+    try {
+      telegramPayment = await prepareTelegramPayment(
+        env,
+        vault.operatorAddress || user?.operatorAddress || "",
+        "POST",
+        "/api/chat",
+      );
+    } catch (paymentErr) {
+      const message = telegramPaymentErrorMessage(paymentErr)
+        || sanitizeError(paymentErr instanceof Error ? paymentErr.message : String(paymentErr));
+      await editMessageText(token, chatId, messageId, `⚠️ ${escapeHtml(truncateForDisplay(message))}`);
+      return;
+    }
+
     // Warn if the quote is likely stale (>90s old)
     const ageMs = storedAt ? Date.now() - storedAt : undefined;
     const isLikelyStale = ageMs !== undefined && ageMs > 90_000;
@@ -2059,6 +2098,12 @@ async function handleCallbackQuery(
           }
         },
       );
+
+      await settleTelegramPayment(env, telegramPayment, {
+        [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({
+          amount: estimateInferenceCost([], { reply: formatTelegramOutcomes(outcomes) }),
+        }),
+      });
 
       totalTxs = outcomes.length;
       const txList = outcomes.map(o => o.tx);
@@ -2133,13 +2178,20 @@ async function handleCallbackQuery(
       if (progressTimer) clearInterval(progressTimer);
       console.error("[telegram] executeStoredSimulation error:", execErr);
       const rawMsg = execErr instanceof Error ? execErr.message : String(execErr);
-      const safeMsg = sanitizeError(rawMsg);
+      const paymentMessage = telegramPaymentErrorMessage(execErr);
+      const safeMsg = paymentMessage ?? sanitizeError(rawMsg);
       const fallbackToManual = execErr instanceof ExecutionError ? execErr.fallbackToManual : false;
-      const display = fallbackToManual
-        ? `⚠️ <b>Automatic execution failed</b>\n\n${escapeHtml(truncateForDisplay(safeMsg))}\n\nOpen <a href="https://trader.rigoblock.com">trader.rigoblock.com</a> to sign this transaction from your wallet, or fund the agent wallet with native currency so future trades execute automatically.`
-        : `⚠️ <b>Trade failed</b>\n\n${escapeHtml(truncateForDisplay(safeMsg))}`;
+      const display = paymentMessage
+        ? `⚠️ ${escapeHtml(truncateForDisplay(paymentMessage))}`
+        : fallbackToManual
+          ? `⚠️ <b>Automatic execution failed</b>\n\n${escapeHtml(truncateForDisplay(safeMsg))}\n\nOpen <a href="https://trader.rigoblock.com">trader.rigoblock.com</a> to sign this transaction from your wallet, or fund the agent wallet with native currency so future trades execute automatically.`
+          : `⚠️ <b>Trade failed</b>\n\n${escapeHtml(truncateForDisplay(safeMsg))}`;
       await editMessageText(token, chatId, messageId, display).catch(() => {});
-      await updatePendingAssistantMessage(env.KV, userId, "Trade execution failed.");
+      await updatePendingAssistantMessage(
+        env.KV,
+        userId,
+        paymentMessage ? "Transaction processed; payment settlement failed." : "Trade execution failed.",
+      );
     } finally {
       if (progressTimer) clearInterval(progressTimer);
     }

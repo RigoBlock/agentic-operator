@@ -117,7 +117,7 @@ billing.post("/payment-header", async (c) => {
     return c.json({ error: "Invalid JSON body" }, 400);
   }
   const method = String(body.method || "GET").toUpperCase();
-  const path = String(body.path || "").split("?")[0];
+  const path = String(body.path || "");
   if (!path.startsWith("/api/")) {
     return c.json({ error: "Invalid path" }, 400);
   }

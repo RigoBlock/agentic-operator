@@ -24,7 +24,7 @@ const {
 }));
 
 vi.mock("../src/services/auth.js", () => ({
-  verifyOperatorAuth: mockVerifyOperatorAuth,
+  verifyOperatorRequestAuth: mockVerifyOperatorAuth,
   AuthError: class AuthError extends Error {
     status: number;
     constructor(message: string, status: number) {
@@ -131,6 +131,7 @@ describe("POST /api/tools auth gate", () => {
 
     expect(res.status).toBe(200);
     expect(mockVerifyOperatorAuth).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         operatorAddress: ATTACKER_ADDRESS,
         vaultAddress: VICTIM_VAULT,

@@ -27,7 +27,7 @@ export type VerifiedOperatorAuth = {
 export type AppVariables = {
   /** Set to true by x402 middleware when payment is verified */
   x402Paid?: boolean;
-  /** Set to true by x402 middleware when operator signature is verified (skips payment) */
+  /** Set to true by operator-auth middleware when the operator signature is verified */
   operatorAuthVerified?: boolean;
   /**
    * When operatorAuthVerified is true, this carries the verified operator address
@@ -115,6 +115,8 @@ export interface TelegramUser {
   activeVaultIndex: number;
   /** When this link was created (ms epoch) */
   pairedAt: number;
+  /** Auth protocol version; pre-v3 pairings are rejected after the security upgrade. */
+  authVersion?: number;
 }
 
 export interface TelegramVaultLink {
@@ -279,6 +281,8 @@ export interface ChatResponse {
   executionResult?: ExecutionResult;
   /** In delegated mode with multiple txs: results for each */
   executionResults?: ExecutionResult[];
+  /** Execution failed before broadcast; the displayed transaction can be signed manually. */
+  fallbackToManual?: boolean;
   /**
    * Present when the response contains a finalized transaction that requires
    * user confirmation. The frontend must send this `operationId` to the
@@ -305,7 +309,7 @@ export type StreamEvent =
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
   | { type: "tool_result"; name: string; result: string; error?: boolean; metadata?: Record<string, unknown> }
   | { type: "transaction"; transaction: UnsignedTransaction }
-  | { type: "confirmation_required"; transactions: UnsignedTransaction[]; reply: string }
+  | { type: "confirmation_required"; transactions: UnsignedTransaction[]; reply: string; operationId: string }
   | { type: "chain_switch"; chainId: number }
   | { type: "text"; content: string }
   | { type: "done"; response: ChatResponse };

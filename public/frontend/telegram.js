@@ -1,6 +1,6 @@
 import {
   connectedAddress, vaultInput, escapeHtml, apiHeaders,
-  currentChainId, authSignature, authTimestamp,
+  currentChainId, authSignature, authTimestamp, getSessionToken, captureSessionToken,
 } from './state.js';
 
 function openTelegramPairing() {
@@ -72,6 +72,16 @@ async function generateTelegramCode() {
   const vaultName = vaultNameEl ? vaultNameEl.textContent.trim() : vault.slice(0, 10);
 
   try {
+    let signature = authSignature;
+    let timestamp = authTimestamp;
+    if (!getSessionToken() && !authSignature) {
+      statusEl.textContent = 'Sign the authentication message in your wallet…';
+      const authResult = await window.signAuthMessage();
+      if (!authResult) throw new Error('Authentication was cancelled.');
+      signature = authResult.signature;
+      timestamp = authResult.timestamp;
+    }
+
     const res = await fetch('/api/telegram/pair', {
       method: 'POST',
       headers: apiHeaders(),
@@ -80,10 +90,11 @@ async function generateTelegramCode() {
         vaultAddress: vault,
         vaultName,
         chainId: currentChainId,
-        authSignature,
-        authTimestamp,
+        authSignature: signature,
+        authTimestamp: timestamp,
       }),
     });
+    captureSessionToken(res);
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed' }));
       throw new Error(err.error || `HTTP ${res.status}`);

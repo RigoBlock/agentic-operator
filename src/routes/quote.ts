@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types.js";
 import { getUniswapQuote, formatUniswapQuoteForDisplay, calculateVaultGasLimit } from "../services/uniswapTrading.js";
-import { verifyOperatorAuth, AuthError } from "../services/auth.js";
+import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError, resolveChainId } from "../config.js";
 import type { SwapIntent } from "../types.js";
 
@@ -38,7 +38,7 @@ quote.get("/", async (c) => {
   // Auth gate — skip when request was paid via x402 (agent access)
   if (!c.get("x402Paid")) {
     try {
-      await verifyOperatorAuth({
+      await verifyOperatorRequestAuth(c, {
         operatorAddress: operator,
         vaultAddress: vault,
         authSignature: sig,

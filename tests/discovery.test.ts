@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { app } from "../src/index.js";
 import { getProtectedRoutes } from "../src/middleware/x402.js";
+import { DEFAULT_TOOL_X402_PRICE } from "../src/llm/tools.js";
 
 const TEST_ENV = { APP_ENV: "production" } as any;
 
@@ -9,14 +10,17 @@ describe("agent discovery metadata", () => {
     const res = await app.request("/.well-known/x402.json", undefined, TEST_ENV);
     expect(res.status).toBe(200);
     const body = await res.json() as any;
-    const protectedRoutes = getProtectedRoutes() as Record<string, { accepts: Array<{ price: string }> }>;
+    const protectedRoutes = getProtectedRoutes() as Record<string, {
+      accepts: Array<{ price: string | (() => unknown); scheme: string }>;
+    }>;
 
     for (const endpoint of body.endpoints) {
       const key = `${endpoint.method.toUpperCase()} ${endpoint.path}`;
       const accept = protectedRoutes[key].accepts[0];
+      const price = typeof accept.price === "function" ? DEFAULT_TOOL_X402_PRICE : accept.price;
       const expectedPrice = accept.scheme === "upto"
-        ? `up to ${accept.price} (billed by actual usage)`
-        : accept.price;
+        ? `up to ${price} (billed by actual usage)`
+        : price;
       expect(endpoint.price).toBe(expectedPrice);
     }
     const chat = body.endpoints.find((e: any) => e.path === "/api/chat");

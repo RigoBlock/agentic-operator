@@ -211,18 +211,23 @@ async function recordFailedPairAttempt(
 
 // ── TelegramUser CRUD ─────────────────────────────────────────────────
 
+const TELEGRAM_AUTH_VERSION = 3;
+
 export async function getTelegramUser(
   kv: KVNamespace,
   telegramUserId: number,
 ): Promise<TelegramUser | null> {
   const raw = await kv.get(tgUserKey(telegramUserId));
-  return raw ? (JSON.parse(raw) as TelegramUser) : null;
+  if (!raw) return null;
+  const user = JSON.parse(raw) as TelegramUser;
+  return user.authVersion === TELEGRAM_AUTH_VERSION ? user : null;
 }
 
 export async function saveTelegramUser(
   kv: KVNamespace,
   user: TelegramUser,
 ): Promise<void> {
+  user.authVersion = TELEGRAM_AUTH_VERSION;
   await kv.put(tgUserKey(user.telegramUserId), JSON.stringify(user));
 }
 
@@ -232,7 +237,9 @@ export async function getTelegramUserIdByAddress(
   operatorAddress: string,
 ): Promise<number | null> {
   const raw = await kv.get(tgAddrKey(operatorAddress));
-  return raw ? Number(raw) : null;
+  if (!raw) return null;
+  const user = await getTelegramUser(kv, Number(raw));
+  return user ? user.telegramUserId : null;
 }
 
 // ── Conversation state ────────────────────────────────────────────────

@@ -21,7 +21,7 @@ import { prepareTransaction } from "../services/transactionPrepare.js";
 import { runTransactionFlow } from "../services/transactionFlow.js";
 import { TOOL_DEFINITIONS as BASE_TOOL_DEFINITIONS, getToolX402Price } from "../llm/tools.js";
 import { getSkillTools } from "../skills/index.js";
-import { verifyOperatorAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
+import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
 import type { Address } from "viem";
 
@@ -153,7 +153,7 @@ tools.post("/", async (c) => {
     // Auth gate — same model as chat.ts
     // operatorAuthVerified means a valid EIP-191 signature was supplied in headers,
     // but it does NOT prove ownership of the request's vaultAddress. We must still
-    // call verifyOperatorAuth with the verified header address and the request's
+    // call verifyOperatorRequestAuth with the verified header address and the request's
     // vaultAddress before granting operatorVerified.
     const hasBodyAuth = !!(body.operatorAddress && body.authSignature && body.authTimestamp);
     const headerAuth = c.get("operatorAuth");
@@ -162,7 +162,7 @@ tools.post("/", async (c) => {
     let verifiedOperatorAddress: string | undefined;
 
     if (hasBodyAuth) {
-      await verifyOperatorAuth({
+      await verifyOperatorRequestAuth(c, {
         operatorAddress: body.operatorAddress || "",
         vaultAddress: effectiveVaultAddress,
         authSignature: body.authSignature || "",
@@ -182,7 +182,7 @@ tools.post("/", async (c) => {
       operatorVerified = true;
       verifiedOperatorAddress = headerAuth.address;
     } else if (headerAuth && effectiveVaultAddress) {
-      await verifyOperatorAuth({
+      await verifyOperatorRequestAuth(c, {
         operatorAddress: headerAuth.address,
         vaultAddress: effectiveVaultAddress,
         authSignature: headerAuth.signature,

@@ -181,7 +181,7 @@ function renderRichContent(text) {
     const placeholders = [];
     let processed = line.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (match, text, url) => {
       const key = `__MDLINK_${placeholders.length}__`;
-      placeholders.push(`<a href="${url}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`);
+      placeholders.push(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`);
       return key;
     });
     processed = escapeHtml(processed);
@@ -497,10 +497,10 @@ async function invokeDirectTool(toolInfo) {
   const statusEl = document.getElementById('vault-status');
   const isOwner = !!(vault && vault.length === 42)
     && !!(statusEl && statusEl.textContent.includes('(owned)') && !statusEl.className.includes('error'));
-  if (isOwner && !authSignature) {
+  if (isOwner && !authSignature && !getSessionToken()) {
     appendMessage('system', 'Signing authentication…');
     await signAuthMessage();
-    if (!authSignature) {
+    if (!authSignature && !getSessionToken()) {
       appendMessage('system', 'Sign cancelled. Please try again.');
       return;
     }
@@ -667,7 +667,7 @@ async function invokeDirectTool(toolInfo) {
       !!data.transaction.from &&
       data.transaction.from.toLowerCase() !== connectedAddress.toLowerCase();
     if (data.transaction && executionMode === 'delegated' && !data.transaction.operatorOnly && txIsAgentExecuted) {
-      window.showDelegatedConfirmation(data.transaction);
+      window.showDelegatedConfirmation(data.transaction, null, data.operationId);
     } else if (data.transaction) {
       // Manual mode or operator-only: show standard wallet modal
       showTransactionModal(data.transaction);

@@ -7,7 +7,7 @@ import {
   vaultInput,
   CHAIN_NAMES, TESTNET_CHAINS_LIST,
   setPendingTx, setCurrentChainId,
-  setChainDetails, getChainDetails,
+  setChainDetails, getChainDetails, getSessionToken,
 } from './state.js';
 
 import { appendMessage } from './chat-ui.js';
@@ -172,44 +172,28 @@ function attachProviderListeners(provider) {
  * Wallet-wide — not tied to any specific vault or chain.
  */
 const AUTH_STORAGE_PREFIX = 'rigoblock_auth_';
-/** Version of the auth message format. Bump when the signed message format changes. */
-const AUTH_MESSAGE_VERSION = 2; // v2 added the Timestamp line (prevents legacy cache replay)
-/** Returns the per-address localStorage key for auth caching */
+/** Legacy key, removed whenever authentication state is accessed. */
 function authKey(addr) { return AUTH_STORAGE_PREFIX + (addr || '').toLowerCase(); }
 
-/** Try to restore a cached auth signature from localStorage */
+/** Restore only the device-bound session; raw signatures are never persisted. */
 function restoreCachedAuth() {
-  try {
-    const cached = JSON.parse(localStorage.getItem(authKey(connectedAddress)) || 'null');
-    if (!cached) return false;
-    // Reject cached auth from the old (versionless) message format — the backend
-    // no longer accepts signatures without a timestamp line.
-    if (cached.version !== AUTH_MESSAGE_VERSION) return false;
-    // Sanity-check address matches (key is address-scoped but double-check)
-    if (cached.address?.toLowerCase() !== connectedAddress?.toLowerCase()) return false;
-    if (Date.now() - cached.timestamp > 23 * 60 * 60 * 1000) return false; // 23h to add margin
-    setAuthSignature(cached.signature);
-    setAuthTimestamp(cached.timestamp);
-    return true;
-  } catch { return false; }
+  localStorage.removeItem(authKey(connectedAddress));
+  return !!getSessionToken();
 }
 
 async function signAuthMessage() {
   if (!activeProvider || !connectedAddress) return null;
-  // Try cached signature first
-  if (restoreCachedAuth()) {
-    appendMessage('system', 'Authenticated ✓ (cached)');
-    return { signature: authSignature, timestamp: authTimestamp };
+  if (getSessionToken()) {
+    appendMessage('system', 'Authenticated ✓ (session)');
+    return { sessionToken: getSessionToken() };
   }
   const ts = Date.now();
-  // Must match backend buildAuthMessage(address, timestamp) exactly
-  // Cached auth is version-gated: restoreCachedAuth() above rejects any
-  // payload without version === AUTH_MESSAGE_VERSION (v2 = timestamp line).
-  // If you change this message format, bump AUTH_MESSAGE_VERSION.
+  // Must match backend buildAuthMessage(address, timestamp) exactly.
   const message = [
     'Welcome to Rigoblock Operator',
     '',
     'Sign this message to verify your wallet and access your smart pool assistant.',
+    'Session version: 3',
     '',
     `Timestamp: ${ts}`,
   ].join('\n');
@@ -220,14 +204,7 @@ async function signAuthMessage() {
     });
     setAuthSignature(sig);
     setAuthTimestamp(ts);
-    // Cache in localStorage keyed by address — switching accounts never overwrites
-    // another address's cached signature, so switching A→B→A doesn't require re-signing A.
-    localStorage.setItem(authKey(connectedAddress), JSON.stringify({
-      version: AUTH_MESSAGE_VERSION,
-      address: connectedAddress,
-      signature: sig,
-      timestamp: ts,
-    }));
+    localStorage.removeItem(authKey(connectedAddress));
     appendMessage('system', 'Authenticated ✓');
     return { signature: sig, timestamp: ts };
   } catch (err) {
@@ -342,16 +319,11 @@ setTimeout(async () => {
         const accounts = await provider.request({ method: 'eth_accounts' });
         if (accounts.length === 0) return;
         const addr = accounts[0];
-        const savedAuth = localStorage.getItem(authKey(addr));
-        if (!savedAuth) return;
-        const cached = JSON.parse(savedAuth);
-        if (!cached || cached.version !== AUTH_MESSAGE_VERSION) return;
-        if (Date.now() - cached.timestamp > 23 * 60 * 60 * 1000) return;
-        if (addr.toLowerCase() !== cached.address?.toLowerCase()) return;
         setActiveProvider(provider);
         setConnectedAddress(addr);
-        setAuthSignature(cached.signature);
-        setAuthTimestamp(cached.timestamp);
+        localStorage.removeItem(authKey(addr));
+        setAuthSignature(null);
+        setAuthTimestamp(null);
         document.getElementById('wallet-addr').textContent =
           connectedAddress.slice(0, 6) + '…' + connectedAddress.slice(-4);
         document.getElementById('connect-btn').textContent = 'Disconnect';

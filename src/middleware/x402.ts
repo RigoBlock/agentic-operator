@@ -4,11 +4,12 @@
  * Gates premium API endpoints behind x402 micropayments (USDC on Base mainnet).
  * There is deliberately NO payment bypass in this middleware: the first-party
  * UI pays through the x402 client (public/frontend/x402.js) like any external
- * agent, and the Telegram bot never passes through here (in-worker processChat
- * calls + public /api/telegram/* routes). Operator authentication (sessions,
- * signature redemption) lives in middleware/operatorAuth.ts and has no effect
- * on payment — this split exists so the "authenticated users skip payment"
- * bug class cannot reappear.
+ * agent. Telegram webhooks are public at the HTTP transport layer, but every
+ * in-worker chat/tool call signs, verifies, and settles a normal payment from
+ * the operator's prefunded billing wallet through this same resource server.
+ * Operator authentication (sessions, signature redemption) lives in
+ * middleware/operatorAuth.ts and has no effect on payment — this split exists
+ * so the "authenticated users skip payment" bug class cannot reappear.
  *
  * Pricing:
  *   POST /api/chat          → upto $0.20 USDC (actual cost billed; ~$0.01–$0.06 typical)
@@ -17,7 +18,7 @@
  *   GET  /api/quote/0x      → exact $0.0022 USDC (0x API quote)
  *   POST /api/oracle/refresh → exact $0.0023 USDC (oracle refresh tx builder)
  *   GET  /api/tools         → exact $0.0024 USDC (tool discovery)
- *   POST /api/tools         → exact $0.0025 USDC (direct tool invocation)
+ *   POST /api/tools         → exact, unique per registered tool (fallback $0.0025)
  *
  * The /api/chat endpoint uses the "upto" scheme — clients authorise up to $0.20
  * but are only charged the actual inference cost (determined by token usage).
@@ -631,7 +632,10 @@ function buildProtectedRoutes(): RoutesConfig {
       {
         scheme: "exact",
         payTo: PAY_TO,
-        price: DEFAULT_TOOL_X402_PRICE,
+        price: (context: HTTPRequestContext) => {
+          const value = context.adapter.getQueryParam?.("toolName");
+          return getToolX402Price(Array.isArray(value) ? value[0] || "" : value || "");
+        },
         network: BASE_NETWORK,
       },
     ],
@@ -775,6 +779,69 @@ async function getHttpServer(env: Env): Promise<x402HTTPResourceServer> {
   return httpServer;
 }
 
+export type VerifiedInternalPayment = Extract<HTTPProcessResult, { type: "payment-verified" }> & {
+  context: HTTPRequestContext;
+};
+
+/** Verify a signed payment for an in-worker call to a protected route. */
+export async function verifyInternalX402Payment(
+  env: Env,
+  method: string,
+  pathname: string,
+  paymentSignature: string,
+): Promise<VerifiedInternalPayment> {
+  const server = await getHttpServer(env);
+  const requestUrl = new URL(pathname, "https://trader.rigoblock.com");
+  const routePath = requestUrl.pathname;
+  const queryParams = Object.fromEntries(requestUrl.searchParams.entries());
+  const adapter: HTTPAdapter = {
+    getHeader: (name) => {
+      const lower = name.toLowerCase();
+      return lower === "payment-signature" || lower === "x-payment" ? paymentSignature : undefined;
+    },
+    getMethod: () => method,
+    getPath: () => routePath,
+    getUrl: () => requestUrl.toString(),
+    getAcceptHeader: () => "application/json",
+    getUserAgent: () => "rigoblock-telegram",
+    getQueryParams: () => queryParams,
+    getQueryParam: (name) => queryParams[name],
+  };
+  const context: HTTPRequestContext = {
+    adapter,
+    path: routePath,
+    method,
+    paymentHeader: paymentSignature,
+  };
+  const result = await server.processHTTPRequest(context);
+  if (result.type === "payment-error") {
+    const body = result.response.body as { error?: string } | undefined;
+    throw new Error(`x402 payment rejected: ${body?.error || "payment verification failed"}`);
+  }
+  if (result.type !== "payment-verified") {
+    throw new Error(`x402 payment is not configured for ${method} ${pathname}`);
+  }
+  return { ...result, context };
+}
+
+/** Settle a previously verified in-worker payment after successful processing. */
+export async function settleInternalX402Payment(
+  env: Env,
+  payment: VerifiedInternalPayment,
+  responseHeaders: Record<string, string> = {},
+): Promise<void> {
+  const server = await getHttpServer(env);
+  const result = await server.processSettlement(
+    payment.paymentPayload,
+    payment.paymentRequirements,
+    payment.declaredExtensions,
+    { request: payment.context, responseHeaders },
+  );
+  if (!result.success) {
+    throw new Error(`x402 settlement failed: ${result.errorReason || "unknown error"}`);
+  }
+}
+
 /**
  * Build the EXACT payment requirements the x402 gate will validate a payment
  * against for a protected route — same singleton server, same requirement
@@ -796,23 +863,26 @@ export async function getRoutePaymentRequirements(
   extensions: Record<string, unknown>;
 }> {
   const server = (await getHttpServer(env)) as any;
-  const routeMatch = server.getRouteConfig(pathname, method);
+  const requestUrl = new URL(pathname, "https://trader.rigoblock.com");
+  const routePath = requestUrl.pathname;
+  const queryParams = Object.fromEntries(requestUrl.searchParams.entries());
+  const routeMatch = server.getRouteConfig(routePath, method);
   if (!routeMatch) {
     throw Object.assign(new Error(`${method} ${pathname} is not a paid route`), { code: "unknown_route" });
   }
   const { config: routeConfig } = routeMatch;
   const context = {
     method,
-    path: pathname,
+    path: routePath,
     adapter: {
       getHeader: () => undefined,
       getMethod: () => method,
-      getPath: () => pathname,
-      getUrl: () => `https://trader.rigoblock.com${pathname}`,
+      getPath: () => routePath,
+      getUrl: () => requestUrl.toString(),
       getAcceptHeader: () => "",
       getUserAgent: () => "rigoblock-billing",
-      getQueryParams: () => ({}),
-      getQueryParam: () => undefined,
+      getQueryParams: () => queryParams,
+      getQueryParam: (name: string) => queryParams[name],
     },
   };
   const paymentOptions = server.normalizePaymentOptions(routeConfig);

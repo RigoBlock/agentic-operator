@@ -30,7 +30,7 @@ const {
 }));
 
 vi.mock("../src/services/auth.js", () => ({
-  verifyOperatorAuth: mockVerifyOperatorAuth,
+  verifyOperatorRequestAuth: mockVerifyOperatorAuth,
   AuthError: class AuthError extends Error {
     status: number;
     constructor(message: string, status: number) {
