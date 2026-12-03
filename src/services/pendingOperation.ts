@@ -62,7 +62,7 @@ function stub(env: Env, operationId: string): DurableObjectStub {
     throw new Error("PENDING_OPERATIONS Durable Object binding is required for stored operations");
   }
   const namespace = env.PENDING_OPERATIONS;
-  return namespace.get(namespace.idFromString(operationId));
+  return namespace.get(namespace.idFromName(operationId));
 }
 
 export async function storePendingOperation(

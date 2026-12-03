@@ -32,6 +32,25 @@ function durableEnv(): Env {
 }
 
 describe("atomic stored-operation lifecycle", () => {
+  it("uses idFromName for UUID operation IDs instead of the 64-hex-only idFromString", async () => {
+    const pending = createMockPendingOperationNamespace();
+    let idFromNameCalls = 0;
+    pending.namespace.idFromName = (id: string) => {
+      idFromNameCalls++;
+      return id;
+    };
+    (pending.namespace as any).idFromString = () => {
+      throw new Error("Invalid Durable Object ID. Durable Object IDs must be 64 hex digits.");
+    };
+    const env = { KV: {} as KVNamespace, PENDING_OPERATIONS: pending.namespace as any } as Env;
+
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [transaction()], OPERATOR);
+
+    expect(operationId).toContain("-");
+    expect(idFromNameCalls).toBe(1);
+    expect(await consumePendingSimulation(env, operationId)).not.toBeNull();
+  });
+
   it("allows exactly one of two concurrent confirmations to consume an operation", async () => {
     const env = durableEnv();
     const operationId = await storePendingSimulation(env, VAULT, "reply", [transaction()], OPERATOR);

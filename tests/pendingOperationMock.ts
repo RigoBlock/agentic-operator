@@ -3,7 +3,7 @@ import { PendingOperation, type PendingSimulation } from "../src/services/pendin
 export interface MockPendingOperationNamespace {
   records: Map<string, PendingSimulation>;
   namespace: {
-    idFromString(id: string): string;
+    idFromName(id: string): string;
     get(id: string): PendingOperation;
   };
 }
@@ -14,7 +14,7 @@ export function createMockPendingOperationNamespace(): MockPendingOperationNames
   return {
     records,
     namespace: {
-      idFromString: (id) => id,
+      idFromName: (id) => id,
       get: (id) => {
         const existing = durables.get(id);
         if (existing) return existing;
