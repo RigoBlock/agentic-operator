@@ -6,6 +6,7 @@ dist/
 .wrangler/
 .wrangler-build/
 public/frontend/think-chat.js
+public/frontend/settings-ui.js
 *.log
 .env
 .env.*

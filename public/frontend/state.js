@@ -109,7 +109,7 @@ export function enterStoppingMode(controller, onStop) {
 }
 
 export function exitStoppingMode() {
-  sendBtn.disabled = false;
+  sendBtn.disabled = !inputEl.value.trim();
   sendBtn.classList.remove('stopping');
   sendBtn.title = 'Send';
   sendBtn.onclick = window.sendMessage || null;

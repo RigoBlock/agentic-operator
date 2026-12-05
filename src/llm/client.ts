@@ -27,38 +27,6 @@ import {
 import { AuthError } from "../services/auth.js";
 import { formatUnits, type Address } from "viem";
 
-const POOL_ERROR_SELECTORS: Record<string, string> = {
-  "0xd99e07af": "OutputAmountTooLow — bridge relay fee is too high for this amount/route. Try a larger amount (e.g. ≥$5 USDC) or wait for a less congested window.",
-  "0x7eb8a32f": "OutputAmountTooHigh — the bridge output exceeds what the solver can cover.",
-  "0xf722177f": "InvalidQuoteTimestamp — the bridge quote expired before submission. Retry to get a fresh quote.",
-  "0x0f6e887f": "EffectiveSupplyTooLow — a prior bridge left the source pool below minimum operating supply. The pool cannot send more assets until supply is replenished on that chain.",
-  "0x162e92dd": "SameChainTransfer — the source and destination chain resolved to the same chain. This usually means the NAV equalization auto-corrected the direction incorrectly.",
-  "0xec8f2f9a": "TransferFromRecipientNotSettler — the 0x Settler contract rejected this swap because the vault is not recognized as a valid recipient. This token pair may not be supported via 0x for vault swaps. Try using Uniswap instead (omit 'using 0x').",
-  "0x3471741b": "NavImpactTooHigh — this operation would move too much value out of the vault in one transaction. For NAV sync, this happens on the SOURCE chain because tokens leave but virtual supply is not reduced, so the source-chain unit price drops. Try a smaller amount, pass a higher navToleranceBps on the sync, or use crosschain_transfer instead of sync.",
-};
-
-/**
- * Reject a promise after `ms` milliseconds so long-running external calls
- * (LLM APIs, DEX APIs, RPC) cannot stall the Worker until wall-time limits.
- */
-function withTimeout<T>(promise: Promise<T>, ms: number, context: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${context} timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
 /**
  * Map hallucinated LLM tool names to the correct canonical tool name.
  * Models (especially smaller/quantized ones) sometimes call "swap" instead of
@@ -164,128 +132,9 @@ export const VAULT_TX_TOOLS = new Set<string>([
   "cancel_twap_order",
 ]);
 
-/**
- * Translate raw error messages into user-friendly language.
- * Preserves on-chain revert details (decoded from selectors) while hiding
- * RPC internals, stack traces, and API keys.
- */
-/** True for tool errors the model cannot fix by re-planning — these are returned
- *  directly to the user instead of being fed back to the model, which tends to
- *  confabulate a plausible-looking reply (e.g. "ready for confirmation") that
- *  hides the failure. Route-impossible bridge errors belong here: no amount of
- *  re-planning makes WETH bridgeable to HyperEVM. */
-export function isTerminalToolError(message: string): boolean {
-  return (
-    /Swap Shield blocked/i.test(message) ||
-    /NAV.*shield.*blocked/i.test(message) ||
-    /would revert on-chain/i.test(message) ||
-    /execution reverted/i.test(message) ||
-    /On-chain (?:revert|error)/i.test(message) ||
-    /simulation failed/i.test(message) ||
-    /not bridgeable/i.test(message) ||
-    /no bridgeable token/i.test(message) ||
-    /no matching .* token on destination/i.test(message)
-  );
-}
-
 /** Human-facing labels for progress/status messages. Raw snake_case tool names
  *  must never be shown to users — display goes through this helper, which maps
  *  known tools to a friendly label and falls back to a spaced version of the name. */
-const TOOL_LABEL_MAP: Record<string, string> = {
-  crosschain_sync: "NAV sync",
-  crosschain_transfer: "cross-chain transfer",
-  get_crosschain_quote: "bridge quote",
-  get_aggregated_nav: "aggregated NAV",
-  get_rebalance_plan: "rebalance plan",
-  get_swap_quote: "swap quote",
-  build_vault_swap: "vault swap",
-  switch_chain: "chain switch",
-  get_tool_menu: "tool menu",
-  gmx_get_positions: "GMX positions",
-  gmx_get_markets: "GMX markets",
-  gmx_increase_position: "GMX increase position",
-  gmx_decrease_position: "GMX decrease position",
-  hyperliquid_get_positions: "Hyperliquid positions",
-  hyperliquid_get_markets: "Hyperliquid markets",
-  hyperliquid_deposit: "Hyperliquid deposit",
-  lighter_get_positions: "Lighter positions",
-  lighter_get_markets: "Lighter markets",
-  lighter_deposit: "Lighter deposit",
-  lighter_withdraw: "Lighter withdrawal",
-  lighter_limit_order: "Lighter limit order",
-  lighter_market_order: "Lighter market order",
-  get_vault_info: "vault info",
-  check_delegation_status: "delegation status",
-};
-
-export function toolLabel(name: string): string {
-  return TOOL_LABEL_MAP[name] ?? name.replace(/_/g, " ");
-}
-
-export function friendlyError(raw: string): string {
-  // Pass through already-formatted rich error messages (multiline with context).  // These come from tool handlers (crosschain_sync, Swap Shield, etc.) that include proposed
-  // action details, NAV data, options, and decoded revert reasons. Don't strip them.
-  if (raw.includes('\n') && (raw.startsWith('❌') || raw.startsWith('⚠️') || raw.includes('Proposed action:'))) {
-    return raw;
-  }
-  // Uniswap Trading API capacity error — usually triggered when GMX handler
-  // tries to swap stablecoins to ETH to cover the GMX keeper execution fee.
-  if (/3040|capacity.*exceeded/i.test(raw) && /uniswap/i.test(raw)) {
-    return "Uniswap Trading API is temporarily at capacity (error 3040). " +
-      "If this happened during a GMX trade, it means the vault doesn't have enough native ETH for the GMX keeper fee and the fallback ETH swap also failed. " +
-      "Fix: send a small amount of ETH (≥0.005) directly to the vault, then retry.";
-  }
-  if (/3040|capacity.*exceeded/i.test(raw)) {
-    return "A pricing API is temporarily at capacity (error 3040). Please retry in a few seconds.";
-  }
-  // Gas-sponsored execution failures
-  if (/Invalid parameters.*RPC method/i.test(raw)) {
-    return "Gas-sponsored execution failed due to an RPC configuration issue. Try again or contact support.";
-  }
-  // Effective supply too low — named error in message
-  if (/EffectiveSupplyTooLow/i.test(raw)) {
-    return POOL_ERROR_SELECTORS["0x0f6e887f"];
-  }
-  // Unknown tool — after aliasing, this means the tool genuinely doesn't exist
-  const unknownTool = raw.match(/Unknown tool:\s*(\S+)/);
-  if (unknownTool) {
-    return `Tool "${unknownTool[1]}" is not available. Please try rephrasing your request.`;
-  }
-  // Pool not initialized
-  if (/pool not initialized/i.test(raw) || /pool not found/i.test(raw) || /exact pool key/i.test(raw)) {
-    return "Uniswap v4 pool not found with the given fee and tickSpacing on this chain. " +
-      "Uniswap v4 supports infinite fee tiers — the fee and tickSpacing must match the pool exactly. " +
-      "Call get_pool_info with the pool ID to discover the correct fee, tickSpacing, and hooks address.";
-  }
-  // Simulation failed
-  if (/simulation failed/i.test(raw) || /would revert on-chain/i.test(raw)) {
-    const onChainErr = raw.match(/On-chain error:\s*([^.]+)/i);
-    if (onChainErr) return `Transaction would fail on-chain: ${onChainErr[1].trim()}.`;
-    // Preserve the actual reason if present after "on-chain" or the first colon
-    const detailMatch = raw.match(/(?:on-chain|revert[a-z-]*)[\s:,]+([A-Za-z].{20,})/i);
-    if (detailMatch) return `Transaction simulation failed: ${detailMatch[1].trim().slice(0, 300)}`;
-    return "Transaction simulation failed — it would revert on-chain. Check parameters and try again.";
-  }
-  // Decode known 4-byte pool/bridge error selectors from "execution reverted" messages.
-  // These appear as 0x<8 hex chars> in the revert data — map them to human-readable errors.
-  // NOTE: No word boundary (\b) after the 8 hex chars — revert data always has more hex following.
-  if (/execution reverted/i.test(raw)) {
-    const selMatch = raw.match(/0x([0-9a-fA-F]{8})/);
-    if (selMatch) {
-      const sel = `0x${selMatch[1].toLowerCase()}`;
-      if (POOL_ERROR_SELECTORS[sel]) return `On-chain revert: ${POOL_ERROR_SELECTORS[sel]}`;
-    }
-    // No decoded selector — show the full raw message (truncated at 300 chars).
-    // Truncating at 150 was hiding critical revert context.
-    return raw.length <= 300 ? raw : raw.slice(0, 300) + "…";
-  }
-  // Keep it if already short
-  if (raw.length < 200) return raw;
-  // Truncate long errors (increased from 150 to preserve more context)
-  return raw.slice(0, 200).replace(/\s+\S*$/, "") + "…";
-}
-
-
 export { hasExecutionClaim, guardUnbackedExecutionReply } from "../agent/executionClaims.js";
 
 
@@ -567,61 +416,7 @@ export async function runSwapShield(
       throw new Error(result.reason || "Invalid swap quote received from DEX.");
     }
 
-    // Build a context-specific error with guidance
-    const sellSymbol = intent.tokenIn;
-    const buySymbol = intent.tokenOut;
-    const sellAmt = intent.amountIn || formatUnits(sellRawBig, sellDecimals);
-    const divergence = parseFloat(result.divergencePct);
-    const isFavorable = Number.isFinite(divergence) && divergence < 0;
-    // Display the absolute magnitude with an explicit direction word to avoid
-    // awkward phrasings like "diverges -20.00%" in the favorable case.
-    const magnitudePct = Number.isFinite(divergence)
-      ? Math.abs(divergence).toFixed(2)
-      : result.divergencePct;
-    const directionClause = isFavorable
-      ? `is ${magnitudePct}% better than the on-chain oracle price`
-      : `is ${magnitudePct}% worse than the on-chain oracle price`;
-    const normalizedMaxDiv = maxDivergencePct ?? DEFAULT_MAX_DIVERGENCE_PCT;
-    const thresholdText = `${normalizedMaxDiv}% tolerance`;
-    const divergenceAbs = Number.isFinite(divergence) ? Math.abs(divergence) : 0;
-    const suggestedTolerance = Math.min(
-      MAX_TEMP_DIVERGENCE_PCT,
-      Math.max(1, Math.ceil(divergenceAbs)),
-    );
-    const raiseToleranceLine = `raise it to ${suggestedTolerance}% (Settings → Swap Shield, or Telegram /swapshield)`;
-    const explanation = isFavorable
-      ? `This can indicate a stale oracle or a manipulated routing path producing an implausibly favorable quote.`
-      : `This usually indicates significant price impact from the trade size.`;
-    const toleranceShieldOption = isVerifiedOperatorContext(ctx)
-      ? `3. **Raise tolerance** — ${raiseToleranceLine} to temporarily allow more divergence for 10 minutes (max ${MAX_TEMP_DIVERGENCE_PCT}%). ` +
-        (isFavorable
-          ? `Use with caution — you accept oracle/route integrity risk.\n`
-          : `Use with caution — you accept full price impact risk.\n`)
-      : `3. **Raise tolerance** — requires operator authentication; sign in as the vault owner first, ` +
-        `then ${raiseToleranceLine} (max ${MAX_TEMP_DIVERGENCE_PCT}%).\n`;
-    const refreshOracleOption = isFavorable
-      ? `4. **Refresh oracle feed** — say "refresh oracle feed for ${sellSymbol} with 0.001 ETH" (or any exact amount) to ` +
-        `swap on the BackgeoOracle pool from your operator wallet, creating a ` +
-        `new price observation. The TWAP will converge toward market price over ~5 minutes.\n`
-      : "";
-    const options = isFavorable
-      ? `Options:\n` +
-        `1. **Retry later** — wait for pricing to normalize and request a fresh quote\n` +
-        `2. **Verify route** — compare venues or try a different swap path\n` +
-        toleranceShieldOption +
-        refreshOracleOption
-      : `Options:\n` +
-        `1. **Split with TWAP** — create a TWAP order to execute ${sellAmt} ${sellSymbol} → ${buySymbol} ` +
-        `in smaller slices over time, reducing price impact\n` +
-        `2. **Reduce amount** — try a smaller trade\n` +
-        toleranceShieldOption;
-    throw new Error(
-      `⚠️ Swap Shield blocked this trade.\n\n` +
-      `The DEX quote ${directionClause}, ` +
-      `exceeding the ${thresholdText}.\n\n` +
-      `${explanation}\n\n` +
-      `${options}`,
-    );
+    throw new Error(result.reason || "Swap Shield blocked this trade.");
   }
 
   // Log non-blocking results and surface a warning to the caller so it can

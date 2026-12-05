@@ -50,13 +50,31 @@ function loadAiSettings() {
 function saveAiSettings() {
   localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
 }
+function getAiSettings() {
+  return { ...aiSettings };
+}
+function setAiSetting(key, value) {
+  aiSettings[key] = value;
+  saveAiSettings();
+}
 function openSettings() {
   const modal = document.getElementById('settings-modal');
   modal.classList.toggle('visible');
+  const error = document.getElementById('settings-error');
+  if (error) error.hidden = true;
+  window.refreshDelegationStatus?.();
+}
+
+function showSettingsError(message) {
+  const error = document.getElementById('settings-error');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
 }
 function toggleAiSettings() { openSettings(); }
-function onAiProviderChange() {
-  const provider = document.getElementById('ai-provider').value;
+function onAiProviderChange(providerOverride) {
+  const provider = providerOverride || document.getElementById('ai-provider').value;
   aiSettings.provider = provider;
   const showCustom = provider !== 'server';
   // Routing mode removed -- Kimi K3.1 Pro Highspeed is the fixed default
@@ -82,7 +100,7 @@ function onAiProviderChange() {
   } else {
     aiSettings.apiKey = '';
     aiSettings.model = '';
-    document.getElementById('ai-status').textContent = 'Kimi K3.1 Pro Highspeed (Cloudflare AI) -- native reasoning + tool calling. Paid per call in USDC on Base (x402) from your deposit — fund it once, no per-call prompts.';
+    document.getElementById('ai-status').textContent = '';
   }
   saveAiSettings();
 }
@@ -530,7 +548,7 @@ async function resetNavShieldThreshold() {
 
 async function disableNavShieldThreshold() {
   if (!connectedAddress || !vaultInput.value.trim()) {
-    appendMessage('system', 'Connect a wallet and enter a vault address before disabling NAV Shield.');
+    showSettingsError('Connect a wallet and enter a vault address before disabling NAV Shield.');
     return;
   }
 
@@ -559,12 +577,17 @@ async function disableNavShieldThreshold() {
     localStorage.setItem(navShieldKey(), '0:' + Date.now());
     input.value = '0';
     updateNavShieldUiState(true);
-    appendMessage('system', 'NAV Shield temporarily disabled for 10 minutes. It will reset to 10% automatically.');
+    showSettingsError('NAV Shield is temporarily disabled for 10 minutes. It will reset to 10% automatically.');
   } catch (err) {
-    appendMessage('system', `Failed to disable NAV shield: ${err instanceof Error ? err.message : String(err)}`);
+    showSettingsError(`Failed to disable NAV shield: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     input.disabled = false;
   }
+}
+
+async function toggleNavShieldThreshold() {
+  if (isNavShieldDisabled()) await resetNavShieldThreshold();
+  else await disableNavShieldThreshold();
 }
 
 function updateNavShieldUiState(disabled) {
@@ -573,14 +596,16 @@ function updateNavShieldUiState(disabled) {
   const disableBtn = document.getElementById('nav-shield-disable');
   const status = document.getElementById('nav-shield-status');
   if (disabled) {
-    resetBtn.style.display = 'inline-block';
-    disableBtn.style.display = 'none';
+    resetBtn.style.display = 'none';
+    disableBtn.style.display = 'inline-grid';
+    disableBtn.textContent = 'Enable';
     status.style.display = 'inline';
     status.textContent = 'Disabled — resets in 10 min';
     input.style.color = 'var(--error)';
   } else {
     resetBtn.style.display = input.value !== String(DEFAULT_NAV_SHIELD_PCT) ? 'inline-block' : 'none';
-    disableBtn.style.display = 'inline-block';
+    disableBtn.style.display = 'inline-grid';
+    disableBtn.textContent = '×';
     status.style.display = 'none';
     status.textContent = '';
     input.style.color = '';
@@ -628,8 +653,8 @@ function restoreTradeSettings() {
   document.getElementById('inference-daily-limit').value = getInferenceDailyLimit();
 }
 
-function toggleTestnet() {
-  const on = document.getElementById('testnet-toggle').checked;
+function toggleTestnet(value) {
+  const on = typeof value === 'boolean' ? value : document.getElementById('testnet-toggle').checked;
   localStorage.setItem('rigoblock_testnet', on);
   setCurrentChainId(on ? DEFAULT_TESTNET_CHAIN_ID : 1);
   window.updateChainDisplay();
@@ -638,6 +663,7 @@ function toggleTestnet() {
 }
 
 function applyTestnetState(on) {
+  window.dispatchEvent(new CustomEvent('rigoblock:testnet', { detail: on }));
   const label = document.getElementById('network-mode-label');
   if (label) {
     label.textContent = on ? 'Testnet' : 'Mainnet';
@@ -662,11 +688,11 @@ export {
   slippageKey, slippageOverrideKey, shieldKey, shieldToleranceKey, navShieldKey, syncToleranceKey,
   getSlippageBps, onSlippageChange, onSyncToleranceChange,
   onSwapShieldToleranceChange, resetSwapShieldTolerance,
-  getNavShieldPct, onNavShieldThresholdChange, resetNavShieldThreshold, disableNavShieldThreshold,
+  getNavShieldPct, onNavShieldThresholdChange, resetNavShieldThreshold, disableNavShieldThreshold, toggleNavShieldThreshold,
   updateNavShieldUiState, isNavShieldDisabled,
   startShieldTimer, restoreTradeSettings,
   toggleTestnet, applyTestnetState, updateChainDisplay,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
-  onAiProviderChange, getAiRequestParams,
+  onAiProviderChange, getAiRequestParams, getAiSettings, setAiSetting,
   getInferenceDailyLimit, onInferenceLimitChange,
 };

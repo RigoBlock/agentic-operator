@@ -51,6 +51,11 @@ function createApp(kv?: KVNamespace) {
       auth: c.get("operatorAuthVerified") ?? false,
       opAuth: c.get("operatorAuth"),
     }));
+  app.get("/agents/test", (c) =>
+    c.json({
+      auth: c.get("operatorAuthVerified") ?? false,
+      opAuth: c.get("operatorAuth"),
+    }));
   return { app, env: { KV: kv ?? createMockKV() } };
 }
 
@@ -132,6 +137,40 @@ describe("signature redemption", () => {
       expect(json.opAuth.viaSession).toBe(true);
       expect(json.opAuth.address).toBe(ADDR.toLowerCase());
     }
+  });
+
+  it("accepts the device-bound session token in an Agents WebSocket query", async () => {
+    const { app, env } = createApp();
+    const token = (await redeem(app, env)).headers.get("X-Session-Token")!;
+    const res = await app.request(`/agents/test?session=${encodeURIComponent(token)}`, {
+      headers: { "user-agent": "test-agent/1.0" },
+    }, env);
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).opAuth.viaSession).toBe(true);
+  });
+
+  it("verifies an Agents WebSocket session against the query device ID", async () => {
+    const { app, env } = createApp();
+    const device = "0x" + "22".repeat(16);
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: {
+        "x-operator-address": ADDR,
+        "x-auth-signature": "0xdeadbeef",
+        "x-auth-timestamp": String(Date.now()),
+        "x-device-id": device,
+        "user-agent": "test-agent/1.0",
+      },
+    }, env);
+    const token = res.headers.get("X-Session-Token")!;
+    const accepted = await app.request(`/agents/test?session=${encodeURIComponent(token)}&device=${device}`, {
+      headers: { "user-agent": "test-agent/1.0" },
+    }, env);
+    expect(accepted.status).toBe(200);
+    const rejected = await app.request(`/agents/test?session=${encodeURIComponent(token)}`, {
+      headers: { "user-agent": "test-agent/1.0" },
+    }, env);
+    expect(rejected.status).toBe(401);
   });
 
   it("session survives an egress IP rotation — binding is device ID + UA, NOT the IP", async () => {

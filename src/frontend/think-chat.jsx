@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAgent } from 'agents/react';
 import { useAgentChat } from '@cloudflare/think/react';
-import { Badge } from '@cloudflare/kumo';
 import {
   chatEl, commandHistory, connectedAddress, currentChainId,
   enterStoppingMode, exitStoppingMode, executionMode, autoExecuteMode,
-  inputEl, setHistoryDraft, setHistoryIndex, vaultInput,
+  inputEl, setHistoryDraft, setHistoryIndex, vaultInput, getSessionToken, getDeviceId,
 } from '/frontend/state.js';
 import { appendMessage } from '/frontend/chat-ui.js';
 import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/frontend/settings.js';
 import { openWalletPicker } from '/frontend/wallet.js';
 import { ensureOperatorSession } from '/frontend/session.js';
 import { handleChatResponse } from '/frontend/chat-transactions.js';
+import { createConversation } from '/frontend/conversations.js';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
 
@@ -21,10 +21,31 @@ function messageText(message) {
 }
 
 function ChatBridge({ conversationId }) {
-  const agent = useAgent({ agent: 'RigoblockAgent', name: `chat:${conversationId}` });
+  const agent = useAgent({
+    agent: 'RigoblockAgent',
+    name: `chat:${conversationId}`,
+    query: async () => ({ session: getSessionToken(), device: getDeviceId() }),
+  });
   const chat = useAgentChat({
     agent,
     experimental_throttle: 50,
+    getInitialMessages: null,
+    body: () => {
+      const context = {
+        vaultAddress: vaultInput.value.trim() || ZERO_VAULT,
+        chainId: currentChainId,
+        isBrowserRequest: true,
+        executionMode,
+      };
+      if (localStorage.getItem(slippageOverrideKey()) === 'true') {
+        context.slippageBps = getSlippageBps();
+      }
+      return {
+        context,
+        ...getAiRequestParams(),
+        confirmExecution: executionMode === 'delegated' && autoExecuteMode === 'autonomous',
+      };
+    },
     onTurnEnd: async (event) => {
       if (event.outcome === 'completed' && !event.replay) {
         await handleChatResponse(await agent.call('getBrowserResponse'));
@@ -33,6 +54,13 @@ function ChatBridge({ conversationId }) {
       }
     },
   });
+
+  useEffect(() => {
+    if (agent.connectionError) {
+      agent.close();
+      appendMessage('system', 'Agent connection stopped. Your message was not sent. Reconnect and try again.');
+    }
+  }, [agent.connectionError]);
 
   useEffect(() => {
     chatEl.innerHTML = '';
@@ -53,7 +81,7 @@ function ChatBridge({ conversationId }) {
   }, [chat.isStreaming]);
 
   useEffect(() => {
-    window.sendMessage = async () => {
+    const send = async () => {
       const text = inputEl.value.trim();
       if (!text || chat.isStreaming) return;
       try {
@@ -62,21 +90,6 @@ function ChatBridge({ conversationId }) {
           return;
         }
         await ensureOperatorSession();
-        const context = {
-          vaultAddress: vaultInput.value.trim() || ZERO_VAULT,
-          chainId: currentChainId,
-          isBrowserRequest: true,
-          executionMode,
-        };
-        const configuration = {
-          context,
-          ...getAiRequestParams(),
-          confirmExecution: executionMode === 'delegated' && autoExecuteMode === 'autonomous',
-        };
-        if (localStorage.getItem(slippageOverrideKey()) === 'true') {
-          context.slippageBps = getSlippageBps();
-        }
-        await agent.call('configureBrowserTurn', [configuration]);
         commandHistory.push(text);
         setHistoryIndex(-1);
         setHistoryDraft('');
@@ -87,6 +100,7 @@ function ChatBridge({ conversationId }) {
         appendMessage('system', error instanceof Error ? error.message : String(error));
       }
     };
+    window.addEventListener('rigoblock:send', send);
     window.autoProgressAfterTx = (description) => {
       const reply = messageText(chat.messages.filter((message) => message.role === 'assistant').at(-1) || { parts: [] });
       if (!/step\s+\d+\s*(of|\/)\s*\d+|next\s+step|after\s+this|then\s+(i['’]ll|we['’]ll)/i.test(reply)) return;
@@ -94,19 +108,35 @@ function ChatBridge({ conversationId }) {
         text: `Transaction confirmed${description ? `: ${description}` : ''}. Continue to the next step.`,
       });
     };
+    return () => window.removeEventListener('rigoblock:send', send);
   }, [agent, chat.sendMessage, chat.isStreaming]);
 
-  if (!chat.isRecovering && !chat.isStreaming) return null;
-  return <Badge>{chat.isRecovering ? 'Recovering' : 'Thinking'}</Badge>;
+  return null;
 }
 
 function App() {
   const [conversationId, setConversationId] = useState(null);
+  const pendingSend = useRef(false);
   useEffect(() => {
     const update = (event) => setConversationId(event.detail);
+    const send = async () => {
+      if (conversationId) return;
+      const conversation = await createConversation();
+      pendingSend.current = !!conversation;
+    };
     window.addEventListener('rigoblock:conversation', update);
-    return () => window.removeEventListener('rigoblock:conversation', update);
-  }, []);
+    window.addEventListener('rigoblock:send', send);
+    return () => {
+      window.removeEventListener('rigoblock:conversation', update);
+      window.removeEventListener('rigoblock:send', send);
+    };
+  }, [conversationId]);
+  useEffect(() => {
+    if (!conversationId || !pendingSend.current) return;
+    pendingSend.current = false;
+    const timer = setTimeout(() => window.dispatchEvent(new Event('rigoblock:send')), 0);
+    return () => clearTimeout(timer);
+  }, [conversationId]);
   return conversationId ? <ChatBridge conversationId={conversationId} /> : null;
 }
 

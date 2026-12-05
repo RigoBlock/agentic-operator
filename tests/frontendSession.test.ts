@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   session: "session-token" as string | null,
   clearSessionToken: vi.fn(),
+  ensureOperatorSession: vi.fn(),
 }));
 
 vi.mock("../public/frontend/state.js", () => ({
@@ -18,6 +19,7 @@ vi.mock("../public/frontend/state.js", () => ({
 }));
 
 vi.mock("../public/frontend/x402.js", () => ({ fetchWithPayment: vi.fn() }));
+vi.mock("../public/frontend/session.js", () => ({ ensureOperatorSession: state.ensureOperatorSession }));
 
 // @ts-expect-error The browser module is plain JavaScript.
 import { fetchAgentBalance } from "../public/frontend/api.js";
@@ -26,14 +28,15 @@ describe("frontend authenticated requests", () => {
   beforeEach(() => {
     state.session = "session-token";
     state.clearSessionToken.mockClear();
+    state.ensureOperatorSession.mockReset().mockResolvedValue(undefined);
     vi.unstubAllGlobals();
   });
 
   it("does not call billing status endpoints without credentials", async () => {
-    state.session = null;
+    state.ensureOperatorSession.mockRejectedValue(new Error("Connect your wallet first."));
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    expect(await fetchAgentBalance("0xvault")).toBeNull();
+    await expect(fetchAgentBalance("0xvault")).rejects.toThrow("Connect your wallet first.");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -4,7 +4,7 @@
  * Covers the KV-backed pairing flow: code generation, verification,
  * reverse lookup, and delegation status integration.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 
 import {
   generatePairCode,
@@ -129,6 +129,18 @@ describe("Telegram pairing flow", () => {
     // Code is deleted after use
     const raw = await kv.get(`tg-pair:${code}`);
     expect(raw).toBeNull();
+  });
+
+  it("keeps pairing records until the operator resets them", async () => {
+    const code = await createPairingCode(kv, OP, VAULT, "MyPool", CHAIN_ID);
+    await verifyPairingCode(kv, code, 123456);
+    const put = vi.spyOn(kv, "put");
+    expect(await getTelegramUser(kv, 123456)).not.toBeNull();
+    expect(put).not.toHaveBeenCalledWith(
+      "tg-user:123456",
+      expect.any(String),
+      { expirationTtl: expect.any(Number) },
+    );
   });
 
   it("verifyPairingCode updates existing user with new vault", async () => {

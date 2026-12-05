@@ -3,11 +3,11 @@
  */
 
 import {
-  apiHeaders, connectedAddress, authSignature, authTimestamp,
-  lastEventTimestamp, setLastEventTimestamp, captureSessionToken, clearSessionToken,
-  getSessionToken,
+  apiHeaders, lastEventTimestamp, setLastEventTimestamp,
+  captureSessionToken, clearSessionToken,
 } from './state.js';
 import { fetchWithPayment } from './x402.js';
+import { ensureOperatorSession } from './session.js';
 
 /**
  * POST /api/tools?toolName={name}
@@ -59,7 +59,7 @@ export async function fetchDelegationStatus(vault, allChains = false) {
 const balanceRequests = new Map();
 
 export async function fetchAgentBalance(vault) {
-  if (!connectedAddress || (!getSessionToken() && !authSignature)) return null;
+  await ensureOperatorSession();
   if (balanceRequests.has(vault)) return balanceRequests.get(vault);
   const request = (async () => {
     const res = await fetch(`/api/delegation/balance?vaultAddress=${vault}`, { headers: apiHeaders() });

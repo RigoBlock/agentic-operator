@@ -36,13 +36,23 @@ function renderOptions(conversations) {
 
 export async function selectConversation(id) {
   if (!id) return false;
+  await ensureOperatorSession();
   setCurrentConversationId(id);
   window.dispatchEvent(new CustomEvent('rigoblock:conversation', { detail: id }));
   renderOptions(await request('/api/conversations').then((result) => result.conversations));
   return true;
 }
 
-export async function createConversation(options = {}) {
+let pendingConversation = null;
+
+export function createConversation(options = {}) {
+  if (!pendingConversation) {
+    pendingConversation = create(options).finally(() => { pendingConversation = null; });
+  }
+  return pendingConversation;
+}
+
+async function create(options) {
   if (!connectedAddress) {
     window.openWalletPicker();
     return null;

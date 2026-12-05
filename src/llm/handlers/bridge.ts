@@ -17,7 +17,7 @@ import {
   getStoredSyncTolerance,
 } from "../../services/crosschain.js";
 import {
-  friendlyError, resolveChainArg, resolveChainName, txActionLine,
+  resolveChainArg, resolveChainName, txActionLine,
 } from "../client.js";
 
 

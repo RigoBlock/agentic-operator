@@ -54,14 +54,12 @@
       <div class="settings-header">
         <h3 style="margin: 0;">Settings</h3>
         <div class="settings-header-actions">
-          <label class="testnet-toggle" title="Switch between mainnet and testnet chains">
-            <input type="checkbox" id="testnet-toggle" onchange="toggleTestnet()" />
-            <span class="toggle-track"></span>
-            <span id="network-mode-label">Mainnet</span>
-          </label>
+          <span id="network-switch-root"></span>
+          <span id="network-mode-label" hidden>Mainnet</span>
           <button class="modal-close" onclick="closeModal('settings-modal')">&times;</button>
         </div>
       </div>
+      <p id="settings-error" role="alert" hidden></p>
 
       <!-- Vault section -->
       <div class="settings-section">
@@ -78,75 +76,16 @@
       <!-- AI Model section -->
       <div class="settings-section">
         <h4>AI Model</h4>
-        <div style="display: flex; flex-direction: column; gap: 14px;">
-        <div>
-          <label style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">Provider</label>
-          <select id="ai-provider" onchange="onAiProviderChange()" style="width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;">
-            <option value="server">Kimi K3.1 Pro Highspeed (default)</option>
-            <option value="openrouter">OpenRouter (100+ models)</option>
-            <option value="anthropic">Anthropic (direct)</option>
-            <option value="openai">OpenAI (direct)</option>
-          </select>
-        </div>
-        <div id="ai-key-row" style="display: none;">
-          <label style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">API Key</label>
-          <input id="ai-api-key" type="password" placeholder="sk-or-…" autocomplete="off" style="width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; font-family: 'SF Mono', 'Fira Code', monospace; outline: none;" />
-        </div>
-        <div id="ai-model-row" style="display: none;">
-          <label style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">Model</label>
-          <select id="ai-model" style="width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;">
-          </select>
-        </div>
-        <span id="ai-status" style="font-size: 14px; color: var(--muted);"></span>
-        </div>
-        <div>
-          <label for="inference-daily-limit" style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">Rolling 24-hour inference limit (USDC)</label>
-          <input id="inference-daily-limit" type="number" min="0" max="10000" step="0.01" value="10" placeholder="10" required onchange="onInferenceLimitChange()" style="width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;" />
-        </div>
+        <div id="ai-settings-root"></div>
+        <span id="ai-status" hidden></span>
       </div>
 
       <!-- Trading section -->
       <div class="settings-section">
         <h4>Trading</h4>
-        <div class="trading-params-grid">
-          <!-- Slippage -->
-          <div class="trading-param">
-            <label>Slippage <span class="tooltip" data-tooltip="Maximum price movement accepted between quote and execution. Range: 0.1% – 5%.">ⓘ</span></label>
-            <div class="param-input-wrap">
-              <input id="slippage-input" type="number" min="0.1" max="5" step="0.1" value="1" onchange="onSlippageChange()" />
-              <span>%</span>
-            </div>
-          </div>
-          <!-- Sync Tolerance -->
-          <div class="trading-param">
-            <label>Sync Tolerance <span class="tooltip" data-tooltip="Maximum source-chain unit-price drop allowed for a NAV sync with an explicit amount. Default 1%, up to 100%. This is separate from the NAV Shield.">ⓘ</span></label>
-            <div class="param-input-wrap">
-              <input id="sync-tolerance" type="number" min="0.1" max="100" step="0.1" value="1" onchange="onSyncToleranceChange()" />
-              <span>%</span>
-            </div>
-          </div>
-          <!-- Swap Shield -->
-          <div class="trading-param">
-            <label>Swap Shield <span class="tooltip" data-tooltip="Maximum divergence from the on-chain oracle price in either direction. Default 5%, up to 50%. Resets after 10 min.">ⓘ</span></label>
-            <div class="param-input-wrap">
-              <input id="swap-shield-tolerance" type="number" min="0.5" max="50" step="0.5" value="5" onchange="onSwapShieldToleranceChange()" />
-              <span>%</span>
-              <button id="swap-shield-reset" class="saved-vaults-btn" onclick="resetSwapShieldTolerance()" style="display: none;">Reset</button>
-            </div>
-            <span id="swap-shield-timer" style="display: none; font-size: 11px; color: var(--warn);"></span>
-          </div>
-          <!-- NAV Shield -->
-          <div class="trading-param">
-            <label>NAV Shield <span class="tooltip" data-tooltip="Maximum allowed vault unit-price drop per trade. Default 10%, configurable 1% – 100%. Use the Disable button to temporarily bypass the shield for 10 minutes (e.g. during a contract oracle bug).">ⓘ</span></label>
-            <div class="param-input-wrap">
-              <input id="nav-shield-threshold" type="number" min="1" max="100" step="1" value="10" onchange="onNavShieldThresholdChange()" />
-              <span>%</span>
-              <button id="nav-shield-reset" class="saved-vaults-btn" onclick="resetNavShieldThreshold()" style="display: none;">Reset</button>
-              <button id="nav-shield-disable" class="btn-icon danger" onclick="disableNavShieldThreshold()" title="Disable NAV Shield for 10 minutes" aria-label="Disable NAV Shield for 10 minutes">×</button>
-            </div>
-            <span id="nav-shield-status" style="display: none; font-size: 11px; color: var(--warn);"></span>
-          </div>
-        </div>
+        <div id="trading-settings-root" class="trading-params-grid"></div>
+        <span id="swap-shield-timer"></span>
+        <span id="nav-shield-status"></span>
       </div>
 
       <!-- Delegation section -->
@@ -360,7 +299,7 @@
     </div>
     <div id="input-wrapper">
       <textarea id="input" placeholder="Ask anything, e.g. Swap 0.5 ETH for USDT" rows="1" maxlength="8000"></textarea>
-      <button id="send" onclick="sendMessage()" title="Send">
+      <button id="send" onclick="sendMessage()" title="Send" disabled>
         <svg id="send-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M12 19V5M5 12l7-7 7 7" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>

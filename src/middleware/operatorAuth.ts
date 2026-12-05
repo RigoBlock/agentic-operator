@@ -97,7 +97,10 @@ function setRateLimitHeaders(
 function requestNetworkHash(
   c: Context<{ Bindings: Env; Variables: AppVariables }>,
 ): string {
-  const raw = c.req.header("x-device-id") || "";
+  const raw = c.req.header("x-device-id") ||
+    (new URL(c.req.url).pathname.startsWith("/agents/")
+      ? new URL(c.req.url).searchParams.get("device")
+      : "") || "";
   const deviceId = /^0x[0-9a-fA-F]{32}$/.test(raw) ? raw.toLowerCase() : "";
   const ua = c.req.header("user-agent") || "";
   return computeNetworkHash(deviceId, ua);
@@ -150,14 +153,17 @@ export function createOperatorAuthMiddleware(): MiddlewareHandler<{ Bindings: En
     // ── 1. Existing session (cookie or header) — authenticates ANY route ──
     const cookieToken = parseCookieHeader(c.req.header("cookie"))[SESSION_COOKIE];
     const headerToken = c.req.header("x-session-token");
-    const sessionToken = cookieToken || headerToken;
+    const queryToken = new URL(c.req.url).pathname.startsWith("/agents/")
+      ? new URL(c.req.url).searchParams.get("session")
+      : null;
+    const sessionToken = cookieToken || headerToken || queryToken;
     if (sessionToken) {
       const netHash = requestNetworkHash(c);
       const sess = await verifySessionToken(c.env.KV, sessionToken, netHash);
       if (sess) {
         c.set("operatorAuthVerified", true);
         c.set("operatorAuth", { address: sess.address, signature: "", timestamp: 0, viaSession: true });
-      } else if (headerToken) {
+      } else if (headerToken || queryToken) {
         // Explicitly presented token is invalid/expired/foreign — 401 so the
         // frontend re-signs instead of silently degrading. (A stale cookie
         // degrades to anonymous: the browser can't react to it.)

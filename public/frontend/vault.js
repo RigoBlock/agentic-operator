@@ -91,7 +91,6 @@ function loadVault(address) {
 function restoreLastVault() {
   // Restore network mode FIRST
   const testnetOn = localStorage.getItem('rigoblock_testnet') === 'true';
-  document.getElementById('testnet-toggle').checked = testnetOn;
   applyTestnetState(testnetOn);
   if (testnetOn) setCurrentChainId(DEFAULT_TESTNET_CHAIN_ID);
 

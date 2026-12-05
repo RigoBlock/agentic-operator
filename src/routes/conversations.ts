@@ -39,6 +39,7 @@ export async function recordConversationTurn(
   operatorAddress: string | undefined,
   conversationId: string | undefined,
   preview: string,
+  title?: string,
 ): Promise<void> {
   if (!operatorAddress || !conversationId) return;
   const operator = operatorAddress.toLowerCase();
@@ -48,6 +49,7 @@ export async function recordConversationTurn(
   records[index] = {
     ...records[index],
     updatedAt: Date.now(),
+    title: records[index].title === "Trading chat" && title ? title.slice(0, 60) : records[index].title,
     preview: preview.slice(0, 160),
   };
   await saveIndex(env, operator, records);

@@ -193,12 +193,13 @@ export function updateDelegationUI(state) {
 
   if (!state || (!state.enabled && !state.isActiveOnChain && !anyDelegated)) {
     // Completely not set up — no agent wallet at all
+    const checking = !!vaultInput.value.trim() && !state;
     badge.className = 'delegation-status inactive';
-    statusText.textContent = 'Not set up';
+    statusText.textContent = checking ? 'Checking…' : 'Not set up';
     setupBtn.style.display = '';
-    setupBtn.textContent = 'Set Up Delegation';
+    setupBtn.textContent = checking ? 'Refresh' : 'Set Up Delegation';
     setupBtn.title = '';
-    setupBtn.onclick = () => window.openDelegationSetup();
+    setupBtn.onclick = checking ? () => refreshDelegationStatus() : () => window.openDelegationSetup();
     revokeBtn.style.display = 'none';
     if (telegramSection) telegramSection.style.display = 'none';
     if (telegramBtn) telegramBtn.style.display = 'none';
@@ -275,9 +276,9 @@ export function updateDelegationUI(state) {
     revokeBtn.style.display = anyDelegated ? '' : 'none';
     revokeBtn.textContent = 'Revoke';
     revokeBtn.onclick = () => window.openRevokeModal();
-    // Telegram section: only visible when delegation is active on this chain
+    // Telegram is available on every supported network for an authenticated vault owner.
     if (telegramSection) {
-      telegramSection.style.display = isOnChain ? '' : 'none';
+      telegramSection.style.display = state.isOwner ? '' : 'none';
     }
     if (telegramBadge && telegramStatusText) {
       if (state.telegramPaired) {
@@ -289,10 +290,10 @@ export function updateDelegationUI(state) {
       }
     }
     if (telegramBtn) {
-      telegramBtn.style.display = (isOnChain && !state.telegramPaired) ? '' : 'none';
+      telegramBtn.style.display = (state.isOwner && !state.telegramPaired) ? '' : 'none';
     }
     if (telegramResetBtn) {
-      telegramResetBtn.style.display = (isOnChain && state.telegramPaired) ? '' : 'none';
+      telegramResetBtn.style.display = (state.isOwner && state.telegramPaired) ? '' : 'none';
     }
 
     // Execution mode toggle — visible in chat input when delegation is active

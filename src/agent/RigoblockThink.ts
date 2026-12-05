@@ -14,13 +14,15 @@ import type {
   ToolCallResult,
   UnsignedTransaction,
 } from "../types.js";
-import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK } from "../llm/tools.js";
+import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK, getToolX402Price } from "../llm/tools.js";
 import {
   buildSystemPrompt,
   detectDomains,
 } from "../llm/prompts.js";
 import { getSkillSystemPrompt, getSkillTools } from "../skills/index.js";
-import { executeToolCall, friendlyError, guardUnbackedExecutionReply } from "../llm/client.js";
+import { executeToolCall, guardUnbackedExecutionReply, VAULT_TX_TOOLS } from "../llm/client.js";
+import { sanitizeError } from "../config.js";
+import { decodeRevertData, getRevertDataFromError } from "../services/errorDecoder.js";
 import { prepareTransaction } from "../services/transactionPrepare.js";
 import { prepareTelegramPayment, settleTelegramPayment } from "../services/telegramBilling.js";
 import { priceToAmount } from "../services/billing.js";
@@ -34,7 +36,7 @@ import {
   DEFAULT_INFERENCE_DAILY_LIMIT_USD,
 } from "../services/inferenceBudget.js";
 import { recordConversationTurn } from "../routes/conversations.js";
-import { verifyOperatorOwnership } from "../services/auth.js";
+import { isVaultOwner } from "../services/vault.js";
 import { finalizeChatResponse } from "../services/chatExecution.js";
 
 const DEFAULT_MODEL = "moonshotai/kimi-k3.1-pro-highspeed";
@@ -112,17 +114,8 @@ export class RigoblockThink extends Think<Env> {
     this.configuration = { ...configuration, internalPayment: false };
   }
 
-  @callable()
-  async configureBrowserTurn(configuration: TurnConfiguration): Promise<void> {
+  private configureWebTurn(configuration: TurnConfiguration): void {
     if (!this.browserOperator) throw new Error("Authentication required");
-    const vaultAddress = configuration.context.vaultAddress;
-    if (vaultAddress.toLowerCase() !== ZERO_VAULT) {
-      await verifyOperatorOwnership({
-        operatorAddress: this.browserOperator,
-        vaultAddress,
-        preferredChainId: configuration.context.chainId,
-      });
-    }
     this.configuration = {
       ...configuration,
       context: {
@@ -131,7 +124,7 @@ export class RigoblockThink extends Think<Env> {
         operatorVerified: true,
         isBrowserRequest: true,
       },
-      internalPayment: true,
+      internalPayment: !configuration.aiApiKey,
     };
   }
 
@@ -211,6 +204,8 @@ export class RigoblockThink extends Think<Env> {
         executionMode: "delegated",
       };
       this.configuration.internalPayment = true;
+    } else {
+      this.configureWebTurn(ctx.body as unknown as TurnConfiguration);
     }
     if (!ctx.continuation && this.configuration.internalPayment && !this.internalPayment) {
       await this.prepareInternalPayment();
@@ -259,6 +254,13 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
   private async executeRigoblockTool(name: string, args: Record<string, unknown>) {
     const { context } = this.configuration;
     try {
+      if (context.isBrowserRequest && VAULT_TX_TOOLS.has(name)) {
+        const owner = await isVaultOwner(context.chainId, context.vaultAddress, context.operatorAddress!);
+        if (!owner) throw new Error("Access denied: operator is not the vault owner");
+      }
+      const toolPayment = this.configuration.aiApiKey && context.operatorAddress
+        ? await prepareTelegramPayment(this.env, context.operatorAddress, "POST", `/api/tools?toolName=${name}`)
+        : undefined;
       const result = await executeToolCall(this.env, context, name, args);
       let message = result.message;
       if (result.transaction) {
@@ -281,6 +283,11 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       } else if (name.startsWith("lighter_")) {
         this.dexProvider = "Lighter";
       }
+      if (toolPayment) {
+        await settleTelegramPayment(this.env, toolPayment, {
+          [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount: getToolX402Price(name) }),
+        });
+      }
       this.toolResults.push({
         name,
         arguments: args,
@@ -296,7 +303,9 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
         selfContained: result.selfContained,
       };
     } catch (error) {
-      const message = `Error: ${friendlyError(error instanceof Error ? error.message : String(error))}`;
+      const revertData = getRevertDataFromError(error);
+      const decoded = revertData ? decodeRevertData(revertData) : null;
+      const message = `Error: ${decoded || sanitizeError(error instanceof Error ? error.message : String(error))}`;
       this.toolResults.push({ name, arguments: args, result: message, error: true });
       return { message, error: true };
     }
@@ -327,7 +336,13 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       .map((part) => part.text)
       .join("");
     const conversationId = this.name.startsWith("chat:") ? this.name.slice(5) : undefined;
-    await recordConversationTurn(this.env, this.configuration.context.operatorAddress, conversationId, preview);
+    await recordConversationTurn(
+      this.env,
+      this.configuration.context.operatorAddress,
+      conversationId,
+      preview,
+      this.inputMessages.filter((message) => message.role === "user").at(-1)?.content,
+    );
     if (!this.internalPayment || result.status !== "completed") return;
     const payment = this.internalPayment;
     this.internalPayment = undefined;

@@ -1052,6 +1052,10 @@ export function createX402Middleware(): MiddlewareHandler<{ Bindings: Env; Varia
     if (reqPath.startsWith("/.well-known/") || isPublicApiRoute(reqMethod, reqPath)) {
       return next();
     }
+    if (reqMethod === "POST" && reqPath === "/api/chat") {
+      const body = await c.req.raw.clone().json<{ aiApiKey?: string }>().catch(() => null);
+      if (body?.aiApiKey) return next();
+    }
 
     // Skip x402 when CDP credentials are missing or clearly invalid (test/dev envs).
     // FAIL CLOSED for paid endpoints: without credentials payment cannot be

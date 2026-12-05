@@ -4,6 +4,8 @@
  */
 
 import './state.js';
+
+window.sendMessage = () => window.dispatchEvent(new Event('rigoblock:send'));
 import './api.js';
 import './payment-ui.js'; // x402 payment onboarding + auto-pay modal
 
@@ -22,6 +24,7 @@ import {
 import { appendMessage, renderRichContent } from './chat-ui.js';
 
 import './think-chat.js';
+import './settings-ui.js';
 import { handleChatResponse } from './chat-transactions.js';
 import { conversationControls, restoreConversations } from './conversations.js';
 
@@ -170,6 +173,7 @@ window.deploySmartPool = deploySmartPool;
 
 // Input: auto-resize + Enter to send
 inputEl.addEventListener('input', () => {
+  sendBtn.disabled = !inputEl.value.trim();
   inputEl.style.height = 'auto';
   inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px';
 });
@@ -221,7 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Restore persisted settings
   loadAiSettings();
-  restoreTradeSettings();
+  document.addEventListener('rigoblock:settings-ready', restoreTradeSettings, { once: true });
   updateChainDisplay();
 
   // Auth

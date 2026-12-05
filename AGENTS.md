@@ -80,7 +80,10 @@ The zero vault address means "no vault yet" and enables pool deployment without 
 ownership check. Never ownership-check the zero address.
 
 Optional chat overrides: `aiApiKey`, `aiModel`, `aiBaseUrl`. Provider priority is the
-user-supplied key, Workers AI binding, then server OpenAI fallback.
+user-supplied key, Workers AI binding, then server OpenAI fallback. When `aiApiKey` is
+present, inference is billed by the caller's own provider and Rigoblock does not add an
+inference charge or reserve the 24-hour inference budget. Deterministic tool execution
+retains its exact x402 price on every chat path; this is not a payment bypass.
 
 ### Sessions
 
@@ -104,8 +107,10 @@ prefunded-wallet verification and post-turn actual-cost settlement as Telegram.
 ### Telegram
 
 Pairing codes are single-use, 6 characters, and expire after 5 minutes. Five failed
-attempts lock a Telegram user for 15 minutes. Webhooks authenticate with the webhook
-secret and Telegram `from.id`.
+attempts lock a Telegram user for 15 minutes. Pairing records persist until the operator
+resets them. Webhooks authenticate with the webhook secret and Telegram `from.id`.
+One bot has one webhook URL, so production
+and Preview cannot consume updates concurrently with the same bot; use a separate Preview bot.
 
 Think Messengers owns normal Telegram webhook handling, per-thread conversations,
 streaming, and delivery. Only `/start CODE` and `/pair CODE` are intercepted for
@@ -280,11 +285,13 @@ limit/market orders, and cancellation.
 
 ## Deployment environments
 
-Production remains at `https://trader.rigoblock.com`. Staging is available at
-`https://staging.trader.rigoblock.com` after `yarn deploy:staging` and uses a
-separate Worker, KV namespace, Durable Object namespace, secrets, and
-`PUBLIC_ORIGIN`. Staging enforces the same real x402 payments and transaction
-safety checks; it is not a free-payment environment. Its cron trigger is
-initially disabled to prevent duplicate live strategies. See the staging and
-integrated-service checklist in `README.md` before deploying or enabling
-Telegram, gas sponsorship, or scheduled transactions.
+Production remains at `https://trader.rigoblock.com`. Staging is the `staging`
+Preview of the same `agentic-operator` Worker, available at
+`https://staging.trader.rigoblock.com` after `yarn deploy:staging`. It uses a
+separate KV namespace, Durable Object storage, secrets, and `PUBLIC_ORIGIN`,
+not a second Worker. Staging enforces the same real x402 payments and
+transaction safety checks; it is not a free-payment environment. Its cron
+trigger is disabled to prevent duplicate live strategies.
+
+See the staging and integrated-service checklist in `README.md` before deploying
+or enabling Telegram, gas sponsorship, or scheduled transactions.

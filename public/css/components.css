@@ -351,3 +351,11 @@
     }
 
     .wallet-divider {
+
+.nav-shield-label, .nav-shield-label > span {
+  display: flex !important; flex-direction: row !important; align-items: center !important; gap: 4px;
+}
+.nav-shield-label button {
+  display: inline-grid !important; place-items: center !important;
+  width: 20px !important; height: 20px !important; min-height: 20px !important; padding: 0 !important;
+}
