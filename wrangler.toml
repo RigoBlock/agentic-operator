@@ -1,6 +1,6 @@
 name = "agentic-operator"
 main = "src/index.ts"
-compatibility_date = "2024-11-01"
+compatibility_date = "2026-12-04"
 compatibility_flags = ["nodejs_compat"]
 
 # Match the dashboard settings (the *.workers.dev subdomain and preview URLs
@@ -37,7 +37,23 @@ id = "2c0f24cd5916471ab4e2cd8d3fd1b1b7"
 name = "PENDING_OPERATIONS"
 class_name = "PendingOperation"
 
+[[durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"
+
 [exports.PendingOperation]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.RigoblockAgent]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.InferenceBudget]
 type = "durable-object"
 storage = "sqlite"
 
@@ -48,6 +64,8 @@ storage = "sqlite"
 # ALCHEMY_API_KEY       — Alchemy RPC key
 # ALCHEMY_GAS_POLICY_ID — (Optional) Alchemy Gas Manager policy ID for sponsored agent gas
 # TELEGRAM_BOT_TOKEN    — (Optional) Telegram Bot API token from @BotFather
+# TELEGRAM_BOT_USERNAME — (Optional) Bot username without @, used by Think Messengers
+# TELEGRAM_WEBHOOK_SECRET — (Recommended) Secret used to verify Telegram webhooks
 # CDP_API_KEY_ID        — Coinbase Developer Platform API key ID
 # CDP_API_KEY_SECRET    — Coinbase Developer Platform API key secret
 # CDP_WALLET_SECRET     — Coinbase Developer Platform wallet secret (agent wallet signing)
@@ -97,3 +115,42 @@ cpu_ms = 120000
 # based on each strategy's configured interval (min 5 min, default 480 min).
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Isolated staging deployment. Secrets are environment-scoped and must be set
+# separately with `wrangler secret put <KEY> --env staging`.
+[env.staging]
+name = "agentic-operator-staging"
+workers_dev = true
+preview_urls = true
+
+[env.staging.vars]
+PUBLIC_ORIGIN = "https://staging.trader.rigoblock.com"
+
+[env.staging.ai]
+binding = "AI"
+
+[[env.staging.kv_namespaces]]
+binding = "KV"
+id = "1de3d588f6c5465290886ba358bc6215"
+
+[[env.staging.durable_objects.bindings]]
+name = "PENDING_OPERATIONS"
+class_name = "PendingOperation"
+
+[[env.staging.durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[env.staging.durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"
+
+[[env.staging.routes]]
+pattern = "staging.trader.rigoblock.com"
+zone_name = "rigoblock.com"
+custom_domain = true
+
+# Do not run production strategies against the same vaults while staging is
+# being validated. Enable deliberately after test-vault isolation is confirmed.
+[env.staging.triggers]
+crons = []

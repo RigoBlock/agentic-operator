@@ -95,6 +95,7 @@ async function connectWithProvider(provider, name) {
 
       // Sign auth message to prove wallet ownership
       await signAuthMessage();
+      await window.restoreConversations();
 
       // Re-validate vault with ownership check
       if (vaultInput.value.trim().length === 42) await window.validateVault();
@@ -140,6 +141,7 @@ function attachProviderListeners(provider) {
         appendMessage('system', `Account switched to ${connectedAddress.slice(0, 6)}…${connectedAddress.slice(-4)}. Sign in to authenticate.`);
       }
     }
+    window.restoreConversations();
     // validateVault() now handles delegation refresh (skips if non-owner)
     if (vaultInput.value.trim().length === 42) {
       window.validateVault();

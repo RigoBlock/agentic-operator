@@ -30,7 +30,8 @@ import {
   getSponsoredCallsStatus,
   type WalletCall,
 } from "./bundler.js";
-import { getRpcProvider, ALCHEMY_ORIGIN } from "./rpcClient.js";
+import { getRpcProvider } from "./rpcClient.js";
+import { getPublicOrigin } from "./publicOrigin.js";
 import {
   bumpGasFees,
   getTransactionFees,
@@ -243,7 +244,7 @@ async function broadcastAgentTransaction(
     account: agentAccount,
     chain,
     transport: http(rpcUrl, rpcUrl?.includes("alchemy.com")
-      ? { fetchOptions: { headers: { Origin: ALCHEMY_ORIGIN } } }
+      ? { fetchOptions: { headers: { Origin: getPublicOrigin() } } }
       : undefined,
     ),
   });
@@ -557,7 +558,7 @@ export async function revoke7702Authorization(
   const chain = getChain(chainId);
   const rpcUrl = getRpcUrl(chainId);
   const transport = http(rpcUrl, rpcUrl?.includes("alchemy.com")
-    ? { fetchOptions: { headers: { Origin: ALCHEMY_ORIGIN } } }
+    ? { fetchOptions: { headers: { Origin: getPublicOrigin() } } }
     : undefined,
   );
 

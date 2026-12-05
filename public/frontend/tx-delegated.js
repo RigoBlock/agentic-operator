@@ -7,7 +7,7 @@ import {
   authSignature, authTimestamp,
   currentChainId, vaultInput, chatEl,
   CHAIN_NAMES, escapeHtml, apiHeaders,
-  conversationHistory, persistChat, captureSessionToken,
+  conversationHistory, captureSessionToken,
 } from "./state.js";
 
 import { appendMessage } from "./chat-ui.js";
@@ -25,12 +25,10 @@ function recordExecutionReply(reply) {
     const message = conversationHistory[i];
     if (message.role === "assistant" && PENDING_MESSAGE_PATTERN.test(message.content)) {
       conversationHistory[i] = { ...message, content };
-      persistChat();
       return;
     }
   }
   conversationHistory.push({ role: "assistant", content });
-  persistChat();
 }
 
 async function executeStoredOperation(operationId, chainId) {

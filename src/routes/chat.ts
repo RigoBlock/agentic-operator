@@ -13,70 +13,57 @@
 
 import { Hono, type Context } from "hono";
 import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, StreamEvent, ChatMessage } from "../types.js";
-import { processChat } from "../llm/client.js";
-import { getToolX402Price, DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
+import { runThinkChat } from "../agent/chatTurn.js";
+import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
+import { estimateInferenceCost } from "../services/inferenceCost.js";
 import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 
 import { sanitizeError } from "../config.js";
+import { settleInternalX402Payment } from "../middleware/x402.js";
+import { priceToAmount } from "../services/billing.js";
+import {
+  releaseInferenceBudget,
+  reserveInferenceBudget,
+  settleInferenceBudget,
+} from "../services/inferenceBudget.js";
 import { formatOutcomesMarkdown, executeStoredSimulation } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
 import { runTransactionFlow, type ExecutionHooks, type ExecutionModePreference } from "../services/transactionFlow.js";
 import type { Address } from "viem";
 
-/**
- * Estimate inference cost for x402 upto-scheme settlement.
- *
- * Deterministic no-LLM fast paths use the direct endpoint's fixed price:
- * quote $0.0020, oracle refresh $0.0023, tool menu $0.0024, other tools $0.0025.
- *
- * Preferred: actual token usage reported by the LLM provider (Moonshot returns
- * prompt/completion/cached-token counts, including reasoning tokens in the
- * completion count). Priced at Moonshot Kimi K3.1 Pro Highspeed rates:
- * $4.00/M uncached input, $0.20/M cached input, $20.00/M output — plus a ~25%
- * margin. Clamped to [$0.003, $0.20] — the min covers overhead and the max
- * must be <= the upto scheme's maxAmountRequired.
- *
- * Fallback: a simple char estimate (input chars / 4 ≈ tokens, output chars / 4
- * ≈ tokens) at the same rates, for user-provided providers that don't report
- * usage.
- *
- * Returns a dollar string like "$0.0047" for use in Settlement-Overrides header.
- */
-export function estimateInferenceCost(
-  inputMessages: ChatMessage[],
-  response: ChatResponse,
-): string {
-  // Deterministic fast paths execute tools without any LLM call and use the
-  // selected tool's direct-endpoint price. Most tools share the default price,
-  // so the amount is not a reliable tool identifier; use toolCalls for telemetry.
-  const toolName = response.toolCalls?.[0]?.name;
-  if ((response.modelsUsed?.length ?? 0) === 0 && toolName) {
-    return getToolX402Price(toolName);
-  }
+const chat = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-  let cost: number;
-  if (response.usage) {
-    const { inputTokens, cachedInputTokens, outputTokens } = response.usage;
-    const uncachedInput = Math.max(0, inputTokens - cachedInputTokens);
-    cost = ((uncachedInput * 4.0 + cachedInputTokens * 0.2 + outputTokens * 20.0) / 1_000_000) * 1.25;
-  } else {
-    const inputChars = inputMessages.reduce(
-      (s, m) => s + (typeof m.content === "string" ? m.content.length : 0),
-      0,
-    );
-    const outputChars =
-      (response.reply?.length || 0) +
-      (response.toolCalls?.reduce((s, tc) => s + JSON.stringify(tc).length, 0) || 0);
-
-    const inputKTokens = inputChars / 4000;
-    const outputKTokens = outputChars / 4000;
-    cost = inputKTokens * 0.004 + outputKTokens * 0.02;
+async function reserveChatBudget(env: Env, ctx: RequestContext): Promise<boolean> {
+  if (!ctx.operatorAddress) return false;
+  let limit = ctx.inferenceDailyLimitUsd;
+  if (limit === undefined && ctx.operatorVerified) {
+    limit = await env.KV.get<number>(`inference-daily-limit:${ctx.operatorAddress.toLowerCase()}`, "json") ?? undefined;
   }
-  return `$${Math.max(0.003, Math.min(0.20, cost)).toFixed(4)}`;
+  if (limit === undefined) return false;
+  if (!Number.isFinite(limit) || limit < 0 || limit > 10_000) {
+    throw new AuthError("Inference daily limit must be between 0 and 10000 USDC.", 400);
+  }
+  const result = await reserveInferenceBudget(
+    env,
+    ctx.operatorAddress,
+    BigInt(Math.round(limit * 1_000_000)),
+  );
+  if (!result.allowed) {
+    throw new AuthError("Your rolling 24-hour inference spending limit has been reached.", 429);
+  }
+  return true;
 }
 
-const chat = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+async function settleChatBudget(
+  env: Env,
+  ctx: RequestContext,
+  reserved: boolean,
+  amount: string,
+): Promise<void> {
+  if (!reserved || !ctx.operatorAddress) return;
+  await settleInferenceBudget(env, ctx.operatorAddress, priceToAmount(amount));
+}
 
 /** Regex matching assistant messages that advertised a pending transaction. */
 const PENDING_TX_MESSAGE_PATTERN = /🔔 .*ready\.|Tap ✅ Execute|Trade ready|Transaction ready|prepared.*awaiting confirmation|awaiting confirmation/i;
@@ -186,6 +173,9 @@ async function authenticateChatOperator(
 }
 
 chat.post("/", async (c) => {
+  let budgetReserved = false;
+  let budgetEnv: Env | undefined;
+  let budgetOperator: Address | undefined;
   try {
     const body = await c.req.json<ChatRequest>();
 
@@ -327,18 +317,22 @@ chat.post("/", async (c) => {
       aiBaseUrl: body.aiBaseUrl,
       contextDocs,
       slippageBps: body.slippageBps,
+      inferenceDailyLimitUsd: body.inferenceDailyLimitUsd,
     };
 
     // Request-scoped cache for the pre-swap NAV read so it is reused across
     // calldata-build and broadcast in a single delegated+confirmed transaction.
     const requestEnv: Env = { ...c.env, requestCache: new Map() };
+    budgetReserved = await reserveChatBudget(requestEnv, ctx);
+    if (budgetReserved) {
+      budgetEnv = requestEnv;
+      budgetOperator = ctx.operatorAddress;
+    }
 
-    // ── SSE streaming mode (only when no x402 settlement is required) ──
-    // Settlement-Overrides can only be computed AFTER processChat returns.
-    // A stream sends its headers before that cost exists, so the facilitator
-    // would otherwise settle the full upto ceiling. Paid requests therefore
-    // use the standard JSON path below, which carries the exact charge.
-    const wantsStream = body.stream && !c.get("x402Paid");
+    // ── SSE streaming mode ──
+    // The middleware verifies payment before the stream and leaves settlement
+    // to the completion path below, once final token usage is known.
+    const wantsStream = body.stream;
     if (wantsStream) {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
@@ -352,11 +346,7 @@ chat.post("/", async (c) => {
           try {
             send({ type: "status", message: "Processing..." });
 
-            const response = await processChat(
-              requestEnv, messages, ctx,
-              undefined, // onToolResult
-              send,      // onStreamEvent
-            );
+            const response = await runThinkChat(requestEnv, messages, ctx, body.conversationId, send);
 
             // Delegated execution: use the unified TransactionFlow engine.
             if (executionMode === "delegated") {
@@ -414,6 +404,15 @@ chat.post("/", async (c) => {
               }
             }
 
+            const payment = c.get("x402Payment");
+            if (payment) {
+              const amount = estimateInferenceCost(messages, response);
+              await settleChatBudget(requestEnv, ctx, budgetReserved, amount);
+              await settleInternalX402Payment(c.env, payment, {
+                [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount }),
+              });
+              send({ type: "settlement", amount });
+            }
             // Don't send reply as 'text' — that would overwrite the streaming plan block.
             // The reply is included in the 'done' event and rendered by handleChatResponse.
             send({ type: "done", response });
@@ -436,7 +435,7 @@ chat.post("/", async (c) => {
     }
 
     // ── Standard JSON response ──
-    const response: ChatResponse = await processChat(requestEnv, messages, ctx);
+    const response: ChatResponse = await runThinkChat(requestEnv, messages, ctx, body.conversationId);
 
     // ── Delegated execution: use the unified TransactionFlow engine ──
     // Handles both single (response.transaction) and multi (response.transactions).
@@ -504,11 +503,16 @@ chat.post("/", async (c) => {
     // cost instead of the $0.20 upto ceiling. Every paid request takes this
     // path; there is no browser-session payment exemption.
     if (c.get("x402Paid")) {
-      c.header(SETTLEMENT_OVERRIDES_HEADER, JSON.stringify({ amount: estimateInferenceCost(messages, response) }));
+      const amount = estimateInferenceCost(messages, response);
+      await settleChatBudget(requestEnv, ctx, budgetReserved, amount);
+      c.header(SETTLEMENT_OVERRIDES_HEADER, JSON.stringify({ amount }));
     }
 
     return c.json(response);
   } catch (err) {
+    if (budgetReserved && budgetEnv && budgetOperator) {
+      await releaseInferenceBudget(budgetEnv, budgetOperator).catch(() => {});
+    }
     if (err instanceof AuthError) {
       return c.json({ error: err.message }, err.status as 401 | 403);
     }

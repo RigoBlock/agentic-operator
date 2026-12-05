@@ -20,6 +20,9 @@
     <span id="vault-status" class="vault-info-badge"></span>
     <span id="chain-display" class="chain-badge">Ethereum</span>
     <div class="header-actions">
+      <select id="conversation-select" class="btn-sm" title="Conversation" aria-label="Conversation"></select>
+      <button id="new-chat-btn" class="btn-sm" type="button">New chat</button>
+      <button id="delete-chat-btn" class="btn-sm" type="button" title="Delete conversation">Delete</button>
       <span id="wallet-addr" class="addr"></span>
       <button id="connect-btn" class="btn-sm" onclick="openWalletPicker()">Connect Wallet</button>
       <button class="btn-icon" onclick="openSettings()" title="Settings">
@@ -81,6 +84,10 @@
           </select>
         </div>
         <span id="ai-status" style="font-size: 14px; color: var(--muted);"></span>
+        </div>
+        <div>
+          <label for="inference-daily-limit" style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">Rolling 24-hour inference limit (USDC)</label>
+          <input id="inference-daily-limit" type="number" min="0" max="10000" step="0.01" placeholder="No limit" onchange="onInferenceLimitChange()" style="width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;" />
         </div>
       </div>
 

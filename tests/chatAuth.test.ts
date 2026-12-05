@@ -19,13 +19,20 @@ const {
   mockExecuteStoredSimulation,
   mockFormatOutcomesMarkdown,
   mockRunTransactionFlow,
+  mockSettleInternalX402Payment,
 } = vi.hoisted(() => ({
   mockVerifyOperatorAuth: vi.fn(),
   mockProcessChat: vi.fn(),
   mockExecuteStoredSimulation: vi.fn(),
   mockFormatOutcomesMarkdown: vi.fn(),
   mockRunTransactionFlow: vi.fn(),
+  mockSettleInternalX402Payment: vi.fn(),
 }));
+
+vi.mock("../src/middleware/x402.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/middleware/x402.js")>();
+  return { ...actual, settleInternalX402Payment: mockSettleInternalX402Payment };
+});
 
 vi.mock("../src/services/auth.js", () => ({
   verifyOperatorRequestAuth: mockVerifyOperatorAuth,
@@ -38,8 +45,8 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  processChat: mockProcessChat,
+vi.mock("../src/agent/chatTurn.js", () => ({
+  runThinkChat: mockProcessChat,
 }));
 
 vi.mock("../src/services/execution.js", () => ({
@@ -88,6 +95,7 @@ function createApp() {
     }
     if (c.req.header("x-simulate-x402-paid")) {
       c.set("x402Paid", true);
+      c.set("x402Payment", { context: {} } as any);
     }
     await next();
   });
@@ -310,8 +318,7 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    const overrides = JSON.parse(res.headers.get("Settlement-Overrides")!);
-    expect(overrides.amount).toBe("$0.0024");
+    expect(await res.text()).toContain('"amount":"$0.0024"');
   });
 
   it("uses each deterministic tool's direct endpoint price", async () => {
@@ -386,7 +393,7 @@ describe("POST /api/chat auth gate", () => {
     expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0030");
   });
 
-  it("returns JSON with the actual Settlement-Overrides amount for a paid stream request", async () => {
+  it("streams paid responses instead of buffering them as JSON", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     mockProcessChat.mockResolvedValue({
       reply: "ok",
@@ -415,14 +422,15 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    // Streaming would lose the cost header and charge the full upto ceiling.
-    expect(res.headers.get("content-type")).toContain("application/json");
-    const overrides = JSON.parse(res.headers.get("Settlement-Overrides")!);
-    // uncached 500*$4 + cached 500*$0.20 + output 100*$20, plus 25% margin
-    expect(overrides.amount).toBe("$0.0051");
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const text = await res.text();
+    expect(text).toContain('"type":"done"');
+    expect(text).toContain('"type":"settlement"');
+    expect(text).toContain('"amount":"$0.0051"');
+    expect(mockSettleInternalX402Payment).toHaveBeenCalledOnce();
   });
 
-  it("keeps SSE streaming only when no x402 settlement is required", async () => {
+  it("keeps SSE streaming when no verified payment context is present", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     const app = createApp();
     const res = await app.request(

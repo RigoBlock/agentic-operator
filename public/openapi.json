@@ -1936,6 +1936,109 @@
           }
         }
       }
+    },
+    "/api/conversations": {
+      "get": {
+        "summary": "List conversations",
+        "description": "Returns the authenticated operator's conversation metadata, most recently active first.",
+        "responses": {
+          "200": {
+            "description": "Conversation list"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create conversation",
+        "description": "Creates a persistent Think conversation with an optional preset and model.",
+        "responses": {
+          "201": {
+            "description": "Conversation created"
+          }
+        }
+      }
+    },
+    "/api/telegram/bot-info": {
+      "get": {
+        "summary": "Get Telegram bot information",
+        "description": "Returns the environment-specific Telegram bot username and deep link.",
+        "responses": {
+          "200": {
+            "description": "Bot username and URL"
+          }
+        }
+      }
+    },
+    "/api/settings/inference-budget": {
+      "post": {
+        "summary": "Set rolling inference budget",
+        "description": "Sets or clears the operator's rolling 24-hour inference spending limit in USDC.",
+        "responses": {
+          "200": {
+            "description": "Budget updated"
+          }
+        }
+      }
+    },
+    "/api/conversations/:id/messages": {
+      "get": {
+        "summary": "Get conversation messages",
+        "description": "Loads the selected Think conversation's text history from its Durable Object.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversation messages"
+          }
+        }
+      }
+    },
+    "/api/conversations/:id": {
+      "patch": {
+        "summary": "Update conversation",
+        "description": "Renames a conversation or changes its selected model.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated conversation"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete conversation",
+        "description": "Clears the Think transcript and removes its metadata.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversation deleted"
+          }
+        }
+      }
     }
   },
   "components": {

@@ -14,13 +14,14 @@
 import { createPublicClient, http, type PublicClient } from "viem";
 import { getChain, getRpcUrl } from "../config.js";
 import { wrapFetchWithMetrics } from "./rpcMetrics.js";
+import { DEFAULT_PUBLIC_ORIGIN, getPublicOrigin } from "./publicOrigin.js";
 
 /**
  * Allowed Origin header for Alchemy domain-restricted keys.
  * Cloudflare Workers don't send Origin by default, so Alchemy rejects
  * requests as "Unspecified". Setting this header fixes domain validation.
  */
-export const ALCHEMY_ORIGIN = "https://trader.rigoblock.com";
+export const ALCHEMY_ORIGIN = DEFAULT_PUBLIC_ORIGIN;
 
 /** Cache clients per chainId to avoid recreating them across calls. */
 const clientCache = new Map<string, PublicClient>();
@@ -37,7 +38,7 @@ export function getRpcProvider(chainId: number): PublicClient {
   const metricsFetch = wrapFetchWithMetrics(globalThis.fetch);
   const instrumentedFetch: typeof globalThis.fetch = async (input, init) => {
     const headers = isAlchemy
-      ? { ...init?.headers, Origin: ALCHEMY_ORIGIN }
+      ? { ...init?.headers, Origin: getPublicOrigin() }
       : init?.headers;
     const request = metricsFetch(input, { ...init, headers });
     // viem abandons this promise when its transport timeout fires while the

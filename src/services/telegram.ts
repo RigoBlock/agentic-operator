@@ -235,6 +235,16 @@ export function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
+const TG_ERROR_LIMIT = 1500;
+
+export function truncateForDisplay(text: string, maxLen: number = TG_ERROR_LIMIT): string {
+  if (text.length <= maxLen) return text;
+  const cut = text.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(" ");
+  const boundary = lastSpace > maxLen / 2 ? lastSpace : maxLen;
+  return `${cut.slice(0, boundary).trimEnd()} … [truncated]`;
+}
+
 /**
  * Convert LLM response text to Telegram-friendly HTML.
  * Telegram supports <b>, <i>, <a>, <code>, <pre> but NOT tables.

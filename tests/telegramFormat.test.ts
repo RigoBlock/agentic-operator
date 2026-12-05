@@ -91,7 +91,7 @@ describe("formatForTelegram", () => {
 // Regression (prod): processChat errors were hard-sliced at 200 chars
 // ("⚠️ Error: ...slice(0, 200)"), cutting revert reasons mid-word — users saw
 // "…revert on-chain: The cont…" instead of the actionable tail.
-import { truncateForDisplay } from "../src/routes/telegram.js";
+import { truncateForDisplay } from "../src/services/telegram.js";
 
 describe("truncateForDisplay", () => {
   it("passes short messages through untouched", () => {

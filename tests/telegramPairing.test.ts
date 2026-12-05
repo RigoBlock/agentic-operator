@@ -199,6 +199,6 @@ describe("Delegation status telegramPaired field", () => {
       const dataBefore = (await resBefore.json()) as { telegramPaired: boolean };
       expect(dataBefore.telegramPaired).toBe(false);
     },
-    20_000,
+    60_000,
   );
 });

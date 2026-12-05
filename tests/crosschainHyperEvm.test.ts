@@ -41,7 +41,7 @@ vi.mock("openai", () => ({
 
 const { getCrosschainQuote, buildCrosschainTransfer, buildCrosschainSync } =
   await import("../src/services/crosschain.js");
-const { isTerminalToolError, tryFastPathCrosschainSync, toolLabel } = await import("../src/llm/client.js");
+const { isTerminalToolError, toolLabel } = await import("../src/llm/client.js");
 
 const VAULT = "0x1111111111111111111111111111111111111111" as Address;
 
@@ -174,46 +174,5 @@ describe("toolLabel", () => {
   it("falls back to a spaced name for unmapped tools — never snake_case", () => {
     expect(toolLabel("some_future_tool")).toBe("some future tool");
     expect(toolLabel("hyperliquid_limit_order")).not.toContain("_");
-  });
-});
-
-describe("tryFastPathCrosschainSync", () => {
-  it("matches the exact prod request with a token", () => {
-    const r = tryFastPathCrosschainSync("crosschain sync nav from arbitrum to hyperEvm using WETH");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "arbitrum", destinationChain: "hyperEvm", token: "WETH" },
-    });
-  });
-
-  it("matches without the crosschain prefix and with 'with'", () => {
-    const r = tryFastPathCrosschainSync("sync nav from arbitrum to hyperEvm with USDC");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "arbitrum", destinationChain: "hyperEvm", token: "USDC" },
-    });
-  });
-
-  it("matches without a token", () => {
-    const r = tryFastPathCrosschainSync("sync nav from base to arbitrum");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "base", destinationChain: "arbitrum" },
-    });
-  });
-
-  it("matches multi-word chain names", () => {
-    const r = tryFastPathCrosschainSync("sync nav from bnb chain to polygon");
-    expect(r?.args).toEqual({ sourceChain: "bnb chain", destinationChain: "polygon" });
-  });
-
-  it("does not match explicit-amount syncs (stay on the LLM path)", () => {
-    expect(tryFastPathCrosschainSync("sync 50 usdc from base to arbitrum")).toBeNull();
-  });
-
-  it("does not match questions or unrelated text", () => {
-    expect(tryFastPathCrosschainSync("what is nav sync?")).toBeNull();
-    expect(tryFastPathCrosschainSync("sync nav between my chains")).toBeNull();
-    expect(tryFastPathCrosschainSync("get aggregated nav")).toBeNull();
   });
 });

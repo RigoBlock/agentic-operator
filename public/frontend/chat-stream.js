@@ -5,7 +5,7 @@
 import {
   chatEl, inputEl, sendBtn, vaultInput,
   activeAbortController, setActiveAbortController,
-  currentChainId, setCurrentChainId,
+  currentChainId, currentConversationId, setCurrentChainId,
   conversationHistory, setConversationHistory,
   pendingTx, setPendingTx,
   connectedAddress, authSignature, authTimestamp, setAuthSignature, setAuthTimestamp,
@@ -15,7 +15,7 @@ import {
   apiHeaders, escapeHtml, getExplorerUrl,
   captureSessionToken, clearSessionToken, getSessionToken,
   CHAIN_NAMES, TESTNET_CHAINS_LIST,
-  enterStoppingMode, exitStoppingMode, persistChat, restoreChat,
+  enterStoppingMode, exitStoppingMode,
   commandHistory,
   setHistoryIndex, setHistoryDraft,
 } from "./state.js";
@@ -26,7 +26,7 @@ import { fetchWithPayment } from './x402.js';
 import { makeReasoningBlock, appendMessage } from "./chat-ui.js";
 
 import {
-  getAiRequestParams, slippageOverrideKey, getSlippageBps,
+  getAiRequestParams, slippageOverrideKey, getSlippageBps, getInferenceDailyLimit,
   applyTestnetState, updateChainDisplay,
 } from "./settings.js";
 
@@ -52,7 +52,6 @@ function autoProgressAfterTx(description) {
     : `Transaction confirmed. Continue to the next step.`;
   // Add to conversation history as if the user said it
   conversationHistory.push({ role: 'user', content: followUp });
-  persistChat();
   // Show a subtle system message so the user sees the auto-progress
   appendMessage('system', '⏭️ Proceeding to next step…');
   // Trigger sendMessage with the follow-up already in history
@@ -110,7 +109,6 @@ async function sendMessage() {
 
   appendMessage('user', text);
   conversationHistory.push({ role: 'user', content: text });
-  persistChat();
 
   const typingEl = document.createElement('div');
   typingEl.className = 'msg assistant typing';
@@ -134,6 +132,8 @@ async function sendMessage() {
   try {
     const chatBody = {
       messages: conversationHistory,
+      conversationId: currentConversationId || undefined,
+      inferenceDailyLimitUsd: getInferenceDailyLimit(),
       vaultAddress: effectiveVault,
       chainId,
       ...getAiRequestParams(),
@@ -519,7 +519,6 @@ async function handleChatResponse(data, options = {}) {
         }
       }
       conversationHistory.push({ role: 'assistant', content: historyContent });
-      persistChat();
 
       const stepPattern = /step\s+\d+\s*(of|\/)\s*\d+|next\s+(step|i['']ll|we['']ll)|after\s+this|then\s+(i['']ll|we['']ll)|following\s+step|first,?\s+.*then/i;
       setMultiStepActive(stepPattern.test(data.reply));
@@ -542,7 +541,6 @@ async function handleChatResponse(data, options = {}) {
         }
       }
       conversationHistory.push({ role: 'assistant', content: historyContent });
-      persistChat();
 
       const stepPattern = /step\s+\d+\s*(of|\/)\s*\d+|next\s+(step|i['']ll|we['']ll)|after\s+this|then\s+(i['']ll|we['']ll)|following\s+step|first,?\s+.*then/i;
       setMultiStepActive(stepPattern.test(data.reply));
@@ -562,8 +560,7 @@ async function handleChatResponse(data, options = {}) {
       appendMessage('assistant', resultsText, extras);
       if (resultsText) {
         conversationHistory.push({ role: 'assistant', content: resultsText });
-        persistChat();
-      }
+            }
     }
   }
 

@@ -29,6 +29,22 @@ External AI Agent ───┘   /api/… │  ├── x402 Payment Gate     �
                                   └───────────────────────────┘
 ```
 
+### Think agent runtime
+
+Chat and Telegram use Cloudflare Think rather than a custom LLM loop. Each named
+`RigoblockAgent` Durable Object owns one conversation, including its messages,
+branches, memory, compaction, tool state, recovery, and scheduling. The existing
+deterministic tool handlers still perform validation, transaction preparation,
+NAV/Swap Shield checks, and delegated execution. Browser conversation metadata
+is stored separately from Think transcripts, so users can create, switch,
+rename, and delete chats without maintaining a second history in browser
+storage.
+
+Paid streaming responses verify x402 payment before the turn and settle actual
+input/cached/output token usage at completion. Operators can set a rolling
+24-hour inference spending limit in Settings. Browser and Telegram turns share
+one atomic per-operator budget with reserve/settle/release handling.
+
 ## How It Works
 
 ### Two Execution Modes
@@ -221,7 +237,7 @@ public/
 | `GET` | `/api/delegation/status` | — | Delegation status |
 | `POST` | `/api/delegation/execute` | operator auth | Execute via agent wallet |
 | `GET` | `/api/gas-policy` | webhook | Gas sponsorship policy (Alchemy) |
-| `POST` | `/api/telegram/webhook` | webhook secret | Telegram updates |
+| `POST` | `/messengers/telegram/webhook` | webhook secret | Telegram updates via Think Messengers |
 | `POST` | `/api/telegram/pair` | — | Generate Telegram pairing code |
 | `POST` | `/api/telegram/setup` | — | Register Telegram webhook |
 
@@ -262,8 +278,71 @@ npx wrangler secret put CDP_WALLET_SECRET         # CDP Server Wallet signing
 ### Deploy
 
 ```bash
-yarn deploy
+yarn deploy                 # production: trader.rigoblock.com
+yarn deploy:production      # explicit alias
 ```
+
+### Staging
+
+The `staging` Wrangler environment deploys a separate Worker to
+`https://staging.trader.rigoblock.com`, with its own KV namespace and Durable
+Object namespace. It enforces the same authentication and real x402 payments as
+production. Scheduled strategies are disabled initially so staging cannot
+duplicate live production trades. The production Worker and cron configuration
+are unchanged.
+
+1. Set each required secret explicitly for staging. Values are not copied from
+   production, and `.dev.vars` is only for local development:
+
+   ```bash
+   for key in \
+     ALCHEMY_API_KEY ALCHEMY_GAS_POLICY_ID \
+     CDP_API_KEY_ID CDP_API_KEY_SECRET CDP_WALLET_SECRET \
+     UNISWAP_API_KEY ZEROX_API_KEY COINGECKO_API_KEY OPENAI_API_KEY \
+     LIGHTER_RPC_URL LIGHTER_DEVNET_BROWSER_URL LIGHTER_CORE_API_URL \
+     TELEGRAM_BOT_TOKEN TELEGRAM_BOT_USERNAME TELEGRAM_WEBHOOK_SECRET; do
+     npx wrangler secret put "$key" --env staging
+   done
+   ```
+
+   Optional features can use separate credentials or be omitted together with
+   their corresponding functionality. Do not set `APP_ENV` on the deployed
+   Worker; leaving it unset keeps every production auth/payment check enabled.
+
+2. Configure the integrated services below, then deploy:
+
+   ```bash
+   yarn deploy:staging
+   npx wrangler tail agentic-operator-staging
+   ```
+
+   The custom domain requires access to the `rigoblock.com` Cloudflare zone. The
+   fallback `agentic-operator-staging.<account-subdomain>.workers.dev` URL is
+   also enabled. Preview URLs remain enabled for pre-release checks.
+
+3. Enable `[env.staging.triggers]` only after test-vault and automation isolation
+   has been verified. Telegram webhook re-registration runs from the same cron,
+   so with cron disabled the initial webhook must be registered through
+   `/api/telegram/setup`.
+
+#### Integrated-service checklist
+
+| Service | Staging setup |
+| --- | --- |
+| Cloudflare KV / Durable Objects | Staging KV is `agentic-operator-staging-KV` (`1de3d588f6c5465290886ba358bc6215`). It starts empty; do not copy production sessions, pairings, or pending operations into it. The staging Worker has an independent `PendingOperation` namespace. |
+| Public URLs / discovery | `PUBLIC_ORIGIN` is `https://staging.trader.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, OpenAPI servers, and Alchemy `Origin` headers use this value. |
+| Alchemy RPC | Prefer a dedicated staging key. If domain restrictions are enabled, whitelist `staging.trader.rigoblock.com` and the staging `workers.dev` hostname if that hostname will be used. Worker-to-provider calls use the configured `Origin`; browser-origin restrictions alone are not a substitute for credential isolation. |
+| Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
+| Coinbase Developer Platform | Prefer a separate staging project for `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, and `CDP_WALLET_SECRET`. With the same project, deterministic agent/billing wallets can be shared with production. x402 settlement remains real USDC on Base; use small balances and decide whether accounting requires a separate staging recipient/facilitator project. |
+| Uniswap, 0x, CoinGecko | Use separate keys or explicitly share quota. Add the staging origin to each provider's allowlist if origin restrictions are enabled. |
+| Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`, pointed at `https://staging.trader.rigoblock.com/messengers/telegram/webhook`. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |
+| Hyperliquid / GMX | These APIs normally need no origin allowlist change, but chain reads and writes are real. Use isolated test vaults and small amounts. |
+| Lighter Devnet | Set the three private endpoint secrets separately. A shared devnet reset also affects staging state; use a separate devnet if independent resets are required. Lighter does not use Alchemy sponsorship. |
+| Scheduled strategies / TWAP / NAV sync | Keep staging cron disabled until test vaults, delegation, billing, and notification behavior are verified. Enabling it runs the same strategy engine and can broadcast real transactions. |
+
+For local staging behavior, `yarn dev:staging` uses the staging Wrangler
+configuration with local `.dev.vars` secrets. Local escape hatches still require
+`APP_ENV=development` and must never be copied to deployed environment settings.
 
 ## Known Limitations
 
@@ -272,7 +351,7 @@ yarn deploy
 ### AI / LLM Behaviour
 - **The agent can hallucinate.** Like any LLM-based system, the agent may produce incorrect token addresses, amounts, or transaction descriptions.
 - **Different AI models give different results.** The default model is Kimi K3.1 Pro Highspeed (via Cloudflare AI). Switching to GPT-4, Claude Sonnet, or other models via `aiApiKey` / `aiModel` in the API request will change the agent's behaviour, tool-calling accuracy, and output quality.
-- **No multi-step orchestration in a single message.** The `/api/chat` endpoint handles one atomic operation per request. Complex strategies (bridge + swap + LP) require separate messages or an orchestrator agent on your side.
+- **Agent plans still require deterministic execution.** Think can coordinate multiple tools, but recurring and multi-step production workflows should use deterministic handlers and stored-operation confirmations rather than relying on an LLM to reconstruct a plan on every wake-up.
 
 ### Execution & Safety
 - **Autonomous strategies are experimental.** Autonomous mode executes trades without manual confirmation. The on-chain safety layers (NAV shield, selector whitelist) still apply, but strategy logic is LLM-generated and may misfire on unusual market conditions. Monitor your first few autonomous runs.

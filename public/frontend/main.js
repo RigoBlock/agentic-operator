@@ -15,7 +15,6 @@ import {
   setExecutionMode, setDelegationState,
   currentChainId,
   connectedAddress,
-  restoreChat,
   commandHistory, historyIndex, historyDraft,
   setHistoryIndex, setHistoryDraft,
 } from './state.js';
@@ -28,6 +27,7 @@ import {
 import {
   sendMessage, handleChatResponse, autoProgressAfterTx,
 } from './chat-stream.js';
+import { conversationControls, restoreConversations } from './conversations.js';
 
 import {
   parseDirectToolCall, invokeDirectTool,
@@ -67,6 +67,7 @@ import {
   toggleTestnet, applyTestnetState, updateChainDisplay,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams,
+  getInferenceDailyLimit, onInferenceLimitChange,
 } from './settings.js';
 
 import {
@@ -91,7 +92,7 @@ import {
 } from './delegation-revoke.js';
 
 import {
-  openTelegramPairing, resetTelegramPairing, generateTelegramCode,
+  openTelegramPairing, resetTelegramPairing, generateTelegramCode, loadTelegramBotInfo,
 } from './telegram.js';
 
 import {
@@ -117,6 +118,7 @@ window.showManualTxCard = showManualTxCard;
 window.signManualTxCard = signManualTxCard;
 window.pollPendingTx = pollPendingTx;
 window.confirmTransaction = confirmTransaction;
+window.restoreConversations = restoreConversations;
 
 // Wallet
 window.openWalletPicker = openWalletPicker;
@@ -132,6 +134,7 @@ window.closeModal = closeModal;
 window.openSettings = openSettings;
 window.toggleAiSettings = toggleAiSettings;
 window.onAiProviderChange = onAiProviderChange;
+window.onInferenceLimitChange = onInferenceLimitChange;
 window.toggleTestnet = toggleTestnet;
 window.applyTestnetState = applyTestnetState;
 window.onSlippageChange = onSlippageChange;
@@ -234,6 +237,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // best-effort: the app works fine when this fails or returns nothing.
   fetchChainDetails();
 
+  loadTelegramBotInfo();
+
   // Restore persisted settings
   loadAiSettings();
   restoreTradeSettings();
@@ -251,11 +256,12 @@ document.addEventListener('DOMContentLoaded', () => {
   syncExecutionMode();
 
   // Chat history
-  const didRestore = restoreChat();
-  if (!didRestore) {
-    // First-load greeting
-    appendMessage('system', 'Connect your wallet, enter a vault address, and describe a swap.');
-  }
+  conversationControls();
+  restoreConversations().then((didRestore) => {
+    if (!didRestore) {
+      appendMessage('system', 'Connect your wallet, enter a vault address, and describe a swap.');
+    }
+  });
 
   // Start strategy poller if vault is set
   const vault = vaultInput.value.trim();
