@@ -19,21 +19,11 @@ import {
   setHistoryIndex, setHistoryDraft,
 } from './state.js';
 
-import {
-  appendMessage, renderRichContent, makeReasoningBlock,
-  linkifyMarkdownInCell, linkifyUrls,
-} from './chat-ui.js';
+import { appendMessage, renderRichContent } from './chat-ui.js';
 
-import {
-  sendMessage, handleChatResponse, autoProgressAfterTx,
-} from './chat-stream.js';
+import './think-chat.js';
+import { handleChatResponse } from './chat-transactions.js';
 import { conversationControls, restoreConversations } from './conversations.js';
-
-import {
-  parseDirectToolCall, invokeDirectTool,
-  enhanceGmxPositions, closeGmxPosition, modifyGmxSize,
-  modifyGmxCollateral, refreshGmxPositions,
-} from './chat-ui.js';
 
 import {
   showTransactionModal, confirmTransaction,
@@ -104,9 +94,7 @@ import {
 
 // Chat & TX
 window.appendMessage = appendMessage;
-window.sendMessage = sendMessage;
 window.handleChatResponse = handleChatResponse;
-window.autoProgressAfterTx = autoProgressAfterTx;
 window.showTransactionModal = showTransactionModal;
 window.showDelegatedConfirmation = showDelegatedConfirmation;
 window.confirmDelegatedExecution = confirmDelegatedExecution;
@@ -176,14 +164,6 @@ window.generateTelegramCode = generateTelegramCode;
 window.openDeployPoolModal = openDeployPoolModal;
 window.deploySmartPool = deploySmartPool;
 
-// Direct tools
-window.parseDirectToolCall = parseDirectToolCall;
-window.invokeDirectTool = invokeDirectTool;
-window.closeGmxPosition = closeGmxPosition;
-window.modifyGmxSize = modifyGmxSize;
-window.modifyGmxCollateral = modifyGmxCollateral;
-window.refreshGmxPositions = refreshGmxPositions;
-
 // ── Event Listeners ───────────────────────────────────────────────────
 
 // Send button
@@ -197,7 +177,7 @@ inputEl.addEventListener('input', () => {
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    sendMessage();
+    window.sendMessage();
     return;
   }
   // Command history (up/down arrow)

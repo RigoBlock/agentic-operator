@@ -1,6 +1,5 @@
 import { Hono } from "hono";
-import type { UIMessage } from "ai";
-import type { AppVariables, ChatMessage, Env } from "../types.js";
+import type { AppVariables, Env } from "../types.js";
 import { getConversationAgent } from "../agent/chatTurn.js";
 
 interface ConversationMetadata {
@@ -54,17 +53,6 @@ export async function recordConversationTurn(
   await saveIndex(env, operator, records);
 }
 
-function toChatMessages(messages: UIMessage[]): ChatMessage[] {
-  return messages.flatMap((message) => {
-    const content = message.parts
-      .filter((part): part is { type: "text"; text: string } => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-      .trim();
-    return content ? [{ role: message.role, content }] : [];
-  });
-}
-
 conversations.get("/", async (c) => {
   const operator = operatorFrom(c);
   if (!operator) return c.json({ error: "Authentication required" }, 401);
@@ -98,18 +86,6 @@ conversations.post("/", async (c) => {
   records.push(record);
   await saveIndex(c.env, operator, records);
   return c.json(record, 201);
-});
-
-conversations.get("/:id/messages", async (c) => {
-  const operator = operatorFrom(c);
-  if (!operator) return c.json({ error: "Authentication required" }, 401);
-  const records = await loadIndex(c.env, operator);
-  if (!records.some((record) => record.id === c.req.param("id"))) {
-    return c.json({ error: "Conversation not found" }, 404);
-  }
-  const agent = getConversationAgent(c.env, c.req.param("id"));
-  const messages = await agent.getMessages() as UIMessage[];
-  return c.json({ messages: toChatMessages(messages) });
 });
 
 conversations.patch("/:id", async (c) => {

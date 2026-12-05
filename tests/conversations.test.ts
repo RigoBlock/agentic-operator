@@ -4,10 +4,6 @@ import { conversations } from "../src/routes/conversations.js";
 import type { AppVariables, Env } from "../src/types.js";
 
 const agent = vi.hoisted(() => ({
-  getMessages: vi.fn(async () => [
-    { id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] },
-    { id: "a1", role: "assistant", parts: [{ type: "text", text: "world" }] },
-  ]),
   clearMessages: vi.fn(async () => undefined),
 }));
 
@@ -53,14 +49,6 @@ describe("conversation lifecycle", () => {
 
     const listed = await app.request("/api/conversations", undefined, env);
     expect((await listed.json() as { conversations: unknown[] }).conversations).toHaveLength(1);
-
-    const messages = await app.request(`/api/conversations/${metadata.id}/messages`, undefined, env);
-    expect(await messages.json()).toEqual({
-      messages: [
-        { role: "user", content: "hello" },
-        { role: "assistant", content: "world" },
-      ],
-    });
 
     const updated = await app.request(`/api/conversations/${metadata.id}`, {
       method: "PATCH",

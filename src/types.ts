@@ -50,7 +50,7 @@ export interface Env {
   /** Atomic stored-operation confirmation/consume state. Optional in unit tests. */
   PENDING_OPERATIONS?: DurableObjectNamespace;
   /** Think conversation agents. Optional in unit tests that do not use chat. */
-  RIGOBLOCK_AGENT?: DurableObjectNamespace;
+  RIGOBLOCK_AGENT?: DurableObjectNamespace<import("./agent/RigoblockThink.js").RigoblockThink>;
   /** Atomic rolling 24-hour inference budget per operator. */
   INFERENCE_BUDGET?: DurableObjectNamespace;
 
@@ -147,17 +147,6 @@ export interface TelegramPairingCode {
   vaultName: string;
   chainId: number;
   createdAt: number;
-}
-
-/** Per-user Telegram conversation state — stored in KV as `tg-conv:{telegramUserId}` */
-export interface TelegramConversation {
-  messages: ChatMessage[];
-  /** Vault address for this conversation */
-  vaultAddress: Address;
-  /** Chain ID */
-  chainId: number;
-  /** Last activity timestamp (for TTL cleanup) */
-  lastActivity: number;
 }
 
 // ── Chat types ────────────────────────────────────────────────────────

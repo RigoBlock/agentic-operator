@@ -12,10 +12,8 @@ export const stopIcon = document.getElementById('stop-icon');
 export const vaultInput = document.getElementById('vault-input');
 
 // ── Mutable State ─────────────────────────────────────────────────────
-export let activeAbortController = null;
 export let currentChainId = 1;
 export let currentConversationId = null;
-export let conversationHistory = [];
 export let pendingTx = null; // unsigned transaction awaiting signature
 export const discoveredProviders = [];
 export let activeProvider = null;
@@ -25,7 +23,6 @@ export let authTimestamp = null;  // timestamp used in signed message
 export let providerListenersAttached = false; // prevent duplicate event listeners
 export let strategyPollTimer = null; // strategy events polling interval
 export let lastEventTimestamp = 0;  // last seen strategy event timestamp
-export let multiStepActive = false; // true when agent response indicates a multi-step plan
 export let executionMode = 'manual'; // 'manual' | 'delegated'
 export let autoExecuteMode = 'confirm'; // 'autonomous' | 'confirm' — only relevant when executionMode === 'delegated'
 export let delegationState = null;   // cached delegation status from backend
@@ -42,7 +39,6 @@ export let afterValidateVault = null;
 export function setAfterValidateVault(fn) { afterValidateVault = fn; }
 
 // Setters for mutable state (modules must use these to update shared state)
-export function setActiveAbortController(v) { activeAbortController = v; }
 export function setCurrentChainId(v) { currentChainId = v; }
 export function setCurrentConversationId(v) {
   currentConversationId = v;
@@ -54,7 +50,6 @@ export function setCurrentConversationId(v) {
 export function getSavedConversationId() {
   return connectedAddress ? localStorage.getItem(`rigoblock_conversation_${connectedAddress.toLowerCase()}`) : null;
 }
-export function setConversationHistory(v) { conversationHistory = v; }
 export function setPendingTx(v) { pendingTx = v; }
 export function setActiveProvider(v) { activeProvider = v; }
 export function setConnectedAddress(v) { connectedAddress = v; }
@@ -63,7 +58,6 @@ export function setAuthTimestamp(v) { authTimestamp = v; }
 export function setProviderListenersAttached(v) { providerListenersAttached = v; }
 export function setStrategyPollTimer(v) { strategyPollTimer = v; }
 export function setLastEventTimestamp(v) { lastEventTimestamp = v; }
-export function setMultiStepActive(v) { multiStepActive = v; }
 export function setExecutionMode(v) { executionMode = v; }
 export function setAutoExecuteMode(v) { autoExecuteMode = v; }
 export function setDelegationState(v) { delegationState = v; }
@@ -103,7 +97,6 @@ export function getChainDetails() { return chainDetails; }
 // ── Helpers ───────────────────────────────────────────────────────────
 
 export function enterStoppingMode(controller, onStop) {
-  activeAbortController = controller;
   sendBtn.disabled = false;
   sendBtn.classList.add('stopping');
   sendBtn.title = 'Stop';
@@ -113,7 +106,6 @@ export function enterStoppingMode(controller, onStop) {
 }
 
 export function exitStoppingMode() {
-  activeAbortController = null;
   sendBtn.disabled = false;
   sendBtn.classList.remove('stopping');
   sendBtn.title = 'Send';

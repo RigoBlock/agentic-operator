@@ -29,7 +29,7 @@ import {
 } from "../services/inferenceBudget.js";
 import { formatOutcomesMarkdown, executeStoredSimulation } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
-import { runTransactionFlow, type ExecutionHooks, type ExecutionModePreference } from "../services/transactionFlow.js";
+import { finalizeChatResponse } from "../services/chatExecution.js";
 import type { Address } from "viem";
 
 const chat = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -348,61 +348,14 @@ chat.post("/", async (c) => {
 
             const response = await runThinkChat(requestEnv, messages, ctx, body.conversationId, send);
 
-            // Delegated execution: use the unified TransactionFlow engine.
-            if (executionMode === "delegated") {
-              const txList = response.transactions?.length
-                ? response.transactions
-                : response.transaction ? [response.transaction] : [];
-              if (txList.length > 0) {
-                const flowResult = await runTransactionFlow(
-                  requestEnv,
-                  body.operatorAddress || "",
-                  body.vaultAddress || "",
-                  txList,
-                  response.reply,
-                  {
-                    requestConfirmation: async (txs, ctx) => {
-                      send({ type: "confirmation_required", transactions: txs, reply: ctx.reply, operationId: ctx.operationId });
-                    },
-                    onProgress: async (event) => {
-                      if (event.type === "start") {
-                        send({ type: "status", message: "Executing transactions..." });
-                      }
-                    },
-                  },
-                  body.confirmExecution
-                    ? (txList.length === 1 ? "autonomous" : "confirm")
-                    : undefined,
-                  requestEnv.requestCache,
-                );
-
-                if (flowResult.kind === "executed") {
-                  const outcomes = flowResult.outcomes!;
-                  const results = outcomes.filter(o => o.result).map(o => o.result!);
-                  const hasFallback = outcomes.some(o => o.fallbackToManual);
-                  if (results.length === 1) {
-                    response.executionResult = results[0];
-                    if (!hasFallback && !results[0].reverted) {
-                      response.transaction = undefined;
-                      response.transactions = undefined;
-                    }
-                  } else if (results.length > 1) {
-                    response.executionResults = results;
-                    const allSuccess = results.every(r => r.confirmed && !r.reverted);
-                    if (!hasFallback && allSuccess) {
-                      response.transaction = undefined;
-                      response.transactions = undefined;
-                    }
-                  }
-                  response.reply = formatOutcomesMarkdown(outcomes);
-                } else if (flowResult.kind === "pending_confirmation") {
-                  if (flowResult.operationId) {
-                    response.operationId = flowResult.operationId;
-                  }
-                  response.reply = flowResult.reply;
-                }
-              }
-            }
+            await finalizeChatResponse(requestEnv, response, ctx, body.confirmExecution, {
+              requestConfirmation: async (transactions, confirmation) => {
+                send({ type: "confirmation_required", transactions, ...confirmation });
+              },
+              onProgress: async (event) => {
+                if (event.type === "start") send({ type: "status", message: "Executing transactions..." });
+              },
+            });
 
             const payment = c.get("x402Payment");
             if (payment) {
@@ -437,67 +390,7 @@ chat.post("/", async (c) => {
     // ── Standard JSON response ──
     const response: ChatResponse = await runThinkChat(requestEnv, messages, ctx, body.conversationId);
 
-    // ── Delegated execution: use the unified TransactionFlow engine ──
-    // Handles both single (response.transaction) and multi (response.transactions).
-    // The operator's autonomous/confirm preference is read from a unified KV key
-    // shared with Telegram; `confirmExecution` in the body acts only as an explicit
-    // override for external API callers. A multi-transaction response always requires
-    // the stored-bundle confirmation so one natural-language request cannot silently
-    // broadcast several transactions.
-    if (executionMode === "delegated") {
-      const txList = response.transactions && response.transactions.length > 0
-        ? response.transactions
-        : response.transaction
-          ? [response.transaction]
-          : [];
-
-      if (txList.length > 0) {
-        const flowResult = await runTransactionFlow(
-          requestEnv,
-          body.operatorAddress || "",
-          body.vaultAddress || "",
-          txList,
-          response.reply,
-          {
-            // Confirm mode for web JSON: nothing to render here; the pending
-            // transactions stay in the response and the frontend shows the UI.
-            requestConfirmation: async () => { /* no-op */ },
-          },
-          body.confirmExecution
-            ? (txList.length === 1 ? "autonomous" : "confirm")
-            : undefined,
-          requestEnv.requestCache,
-        );
-
-        if (flowResult.kind === "executed") {
-          const outcomes = flowResult.outcomes!;
-          const results = outcomes.filter(o => o.result).map(o => o.result!);
-          const hasFallback = outcomes.some(o => o.fallbackToManual);
-
-          if (results.length === 1) {
-            response.executionResult = results[0];
-            if (!hasFallback && !results[0].reverted) {
-              response.transaction = undefined;
-              response.transactions = undefined;
-            }
-          } else if (results.length > 1) {
-            response.executionResults = results;
-            const allSuccess = results.every(r => r.confirmed && !r.reverted);
-            if (!hasFallback && allSuccess) {
-              response.transaction = undefined;
-              response.transactions = undefined;
-            }
-          }
-
-          response.reply = formatOutcomesMarkdown(outcomes);
-        } else if (flowResult.kind === "pending_confirmation") {
-          if (flowResult.operationId) {
-            response.operationId = flowResult.operationId;
-          }
-          response.reply = flowResult.reply;
-        }
-      }
-    }
+    await finalizeChatResponse(requestEnv, response, ctx, body.confirmExecution);
 
     // Set Settlement-Overrides so the facilitator charges the actual inference
     // cost instead of the $0.20 upto ceiling. Every paid request takes this

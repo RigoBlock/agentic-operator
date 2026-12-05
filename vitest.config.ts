@@ -1,7 +1,9 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
+import agents from "agents/vite";
 
 export default defineConfig({
+  plugins: [agents()],
   test: {
     globals: true,
     environment: "node",

@@ -2,6 +2,7 @@ name = "agentic-operator"
 main = "src/index.ts"
 compatibility_date = "2026-12-04"
 compatibility_flags = ["nodejs_compat"]
+minify = true
 
 # Match the dashboard settings (the *.workers.dev subdomain and preview URLs
 # are enabled in the Cloudflare Dashboard).

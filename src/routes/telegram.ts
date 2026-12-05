@@ -6,57 +6,42 @@ import {
   getWebhookSecret,
   WEBHOOK_URL_KV_KEY,
 } from "../services/telegram.js";
-import {
-  unlinkVault,
-  createPairingCode,
-  getTelegramUserIdByAddress,
-} from "../services/telegramPairing.js";
+import { createPairingCode, verifyPairingCode } from "../services/telegramPairing.js";
 import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
 
 const telegram = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
+export async function handleTelegramPairing(
+  c: Context<{ Bindings: Env; Variables: AppVariables }>,
+): Promise<Response | null> {
+  const update = await c.req.raw.clone().json<{
+    message?: { text?: string; chat: { id: number }; from?: { id: number; username?: string } };
+  }>().catch(() => null);
+  const message = update?.message;
+  const code = message?.text?.match(/^\/(?:start|pair)(?:@\w+)?\s+([A-Z0-9]{6})(?:\s|$)/i)?.[1];
+  if (!message || !code || !message.from) return null;
+  const secret = await getWebhookSecret(c.env);
+  if (c.req.header("x-telegram-bot-api-secret-token") !== secret) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const result = await verifyPairingCode(
+    c.env.KV,
+    code,
+    message.from.id,
+    message.from.username,
+  );
+  await fetch(`https://api.telegram.org/bot${c.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: message.chat.id, text: result.message }),
+  });
+  return c.json({ ok: true });
+}
+
 telegram.get("/bot-info", async (c) => {
   const username = c.env.TELEGRAM_BOT_USERNAME || "RigoVibeBot";
   return c.json({ username, url: `https://t.me/${username}` });
-});
-
-telegram.post("/unpair", async (c) => {
-  try {
-    const body = await c.req.json<{
-      operatorAddress: string;
-      vaultAddress: string;
-      authSignature: string;
-      authTimestamp: number;
-      chainId: number;
-    }>();
-
-    await verifyOperatorRequestAuth(c, {
-      operatorAddress: body.operatorAddress,
-      vaultAddress: body.vaultAddress,
-      authSignature: body.authSignature,
-      authTimestamp: body.authTimestamp,
-      preferredChainId: body.chainId,
-    });
-
-    const tgUserId = await getTelegramUserIdByAddress(c.env.KV, body.operatorAddress as Address);
-    if (!tgUserId) {
-      return c.json({ error: "No Telegram account paired to this wallet" }, 404);
-    }
-
-    const removed = await unlinkVault(c.env.KV, tgUserId, body.vaultAddress);
-    if (!removed) {
-      return c.json({ error: "Vault not found in linked list" }, 404);
-    }
-
-    return c.json({ ok: true, message: "Vault unlinked from Telegram" });
-  } catch (err) {
-    if (err instanceof AuthError) {
-      return c.json({ error: err.message }, err.status as 401 | 403);
-    }
-    const msg = err instanceof Error ? err.message : "Internal error";
-    return c.json({ error: sanitizeError(msg) }, 500);
-  }
 });
 
 telegram.post("/pair", async (c) => {
@@ -120,14 +105,8 @@ const setupHandler = async (c: Context<{ Bindings: Env; Variables: AppVariables 
   const token = c.env.TELEGRAM_BOT_TOKEN;
   if (!token) return c.json({ error: "TELEGRAM_BOT_TOKEN not set" }, 400);
 
-  let urlOverride: string | undefined;
-  if (c.req.method === "POST") {
-    const body = await c.req.json<{ url?: string }>().catch(() => ({} as { url?: string }));
-    urlOverride = body.url;
-  } else {
-    urlOverride = c.req.query("url");
-  }
-  const host = urlOverride || new URL(c.req.url).origin;
+  const body = await c.req.json<{ url?: string }>().catch(() => ({} as { url?: string }));
+  const host = body.url || new URL(c.req.url).origin;
   const webhookUrl = `${host}/messengers/telegram/webhook`;
 
   const secret = await getWebhookSecret(c.env);
@@ -137,17 +116,5 @@ const setupHandler = async (c: Context<{ Bindings: Env; Variables: AppVariables 
 };
 
 telegram.post("/setup", setupHandler);
-telegram.get("/setup", setupHandler);
-
-telegram.get("/debug", async (c) => {
-  if (!verifyAdminSecret(c)) return c.json({ error: "Unauthorized" }, 401);
-
-  const token = c.env.TELEGRAM_BOT_TOKEN;
-  if (!token) return c.json({ error: "TELEGRAM_BOT_TOKEN not set" }, 400);
-
-  const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`);
-  const data = await res.json();
-  return c.json(data);
-});
 
 export { telegram };

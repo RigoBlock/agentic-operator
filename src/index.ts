@@ -22,7 +22,7 @@ import { quoteUniswap } from "./routes/quoteUniswap.js";
 import { quote0x } from "./routes/quote0x.js";
 import { delegation } from "./routes/delegation.js";
 import { gasPolicy } from "./routes/gasPolicy.js";
-import { telegram } from "./routes/telegram.js";
+import { telegram, handleTelegramPairing } from "./routes/telegram.js";
 import { settings } from "./routes/settings.js";
 import { billing } from "./routes/billing.js";
 import { tools as toolsRoute } from "./routes/tools.js";
@@ -46,11 +46,11 @@ import { validateEnvironmentConfig } from "./services/devMode.js";
 import type { Address } from "viem";
 import { PendingOperation } from "./services/pendingOperation.js";
 import { InferenceBudget } from "./services/inferenceBudget.js";
-import { RigoblockAgent } from "./agent/RigoblockAgent.js";
+import { RigoblockThink } from "./agent/RigoblockThink.js";
 import { ThinkMessengerStateAgent } from "@cloudflare/think/messengers";
-import { routeAgentRequest } from "agents/routing";
+import { getAgentByName, routeAgentRequest } from "agents";
 
-export { PendingOperation, RigoblockAgent, ThinkMessengerStateAgent, InferenceBudget };
+export { PendingOperation, InferenceBudget, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -117,9 +117,33 @@ app.use("*", createX402Middleware());
 
 // ── API Routes ────────────────────────────────────────────────────────
 
+app.post("/session", (c) => {
+  const auth = c.get("operatorAuth");
+  return auth ? c.json({ ok: true }) : c.json({ error: "Authentication required" }, 401);
+});
+
+app.all("/agents/*", async (c) => {
+  const auth = c.get("operatorAuth");
+  if (!auth) return c.json({ error: "Authentication required" }, 401);
+  const name = decodeURIComponent(new URL(c.req.url).pathname.split("/")[3] || "");
+  if (!name.startsWith("chat:")) return c.json({ error: "Conversation access denied" }, 403);
+  const records = await c.env.KV.get<Array<{ id: string }>>(`conv-index:${auth.address.toLowerCase()}`, "json") || [];
+  if (!records.some((record) => record.id === name.slice(5))) {
+    return c.json({ error: "Conversation access denied" }, 403);
+  }
+  return (await routeAgentRequest(c.req.raw, c.env, {
+    props: { operatorAddress: auth.address },
+  })) ?? c.notFound();
+});
+
 app.all("/messengers/*", async (c) => {
-  const response = await routeAgentRequest(c.req.raw, c.env);
-  return response ?? c.notFound();
+  if (c.req.method === "POST") {
+    const pairing = await handleTelegramPairing(c);
+    if (pairing) return pairing;
+  }
+  if (!c.env.RIGOBLOCK_AGENT) return c.json({ error: "Think agent binding is not configured" }, 503);
+  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, "default");
+  return agent.fetch(c.req.raw);
 });
 
 app.route("/api/chat", chat);

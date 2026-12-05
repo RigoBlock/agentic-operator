@@ -31,14 +31,15 @@ External AI Agent ───┘   /api/… │  ├── x402 Payment Gate     �
 
 ### Think agent runtime
 
-Chat and Telegram use Cloudflare Think rather than a custom LLM loop. Each named
-`RigoblockAgent` Durable Object owns one conversation, including its messages,
-branches, memory, compaction, tool state, recovery, and scheduling. The existing
-deterministic tool handlers still perform validation, transaction preparation,
-NAV/Swap Shield checks, and delegated execution. Browser conversation metadata
-is stored separately from Think transcripts, so users can create, switch,
-rename, and delete chats without maintaining a second history in browser
-storage.
+Chat and Telegram use Cloudflare Think rather than a custom LLM loop in one
+Worker. Each named `RigoblockAgent` Durable Object owns one conversation,
+including its messages, branches, memory, compaction, tool state, recovery, and
+scheduling. The browser connects through Think's authenticated WebSocket channel;
+Telegram uses Think Messengers for webhook verification, per-thread routing,
+streaming, and delivery. Existing deterministic tool handlers still perform
+validation, transaction preparation, NAV/Swap Shield checks, and delegated
+execution. Only conversation-directory metadata lives in KV; Think is the sole
+owner of browser and Telegram transcripts.
 
 Paid streaming responses verify x402 payment before the turn and settle actual
 input/cached/output token usage at completion. Operators can set a rolling
@@ -284,15 +285,18 @@ yarn deploy:production      # explicit alias
 
 ### Staging
 
-The `staging` Wrangler environment deploys a separate Worker to
-`https://staging.trader.rigoblock.com`, with its own KV namespace and Durable
-Object namespace. It enforces the same authentication and real x402 payments as
+The `staging` Wrangler environment deploys one Worker to
+`https://staging.trader.rigoblock.com`, with a staging KV namespace and Durable
+Object namespaces. It enforces the same authentication and real x402 payments as
 production. Scheduled strategies are disabled initially so staging cannot
 duplicate live production trades. The production Worker and cron configuration
 are unchanged.
 
 1. Set each required secret explicitly for staging. Values are not copied from
-   production, and `.dev.vars` is only for local development:
+   production, and `.dev.vars` is only for local development. The named
+   `staging` environment is separate from the dashboard's "Previews Base"
+   settings; putting secrets only in "Previews Base" does not configure this
+   deployment:
 
    ```bash
    for key in \

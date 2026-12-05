@@ -1,5 +1,4 @@
 import type { UIMessage } from "ai";
-import type { RunTurnStream, RunTurnWait, TurnResult } from "@cloudflare/think";
 import { RpcTarget } from "cloudflare:workers";
 import type { StreamEvent } from "../types.js";
 import type {
@@ -8,7 +7,7 @@ import type {
   Env,
   RequestContext,
 } from "../types.js";
-import type { RigoblockAgent, ThinkTurnArtifacts } from "./RigoblockAgent.js";
+import type { RigoblockThink, ThinkTurnArtifacts } from "./RigoblockThink.js";
 
 function toUiMessage(message: ChatMessage): UIMessage | null {
   if (message.role !== "user" && message.role !== "assistant") return null;
@@ -19,12 +18,12 @@ function toUiMessage(message: ChatMessage): UIMessage | null {
   };
 }
 
-export function getConversationAgent(env: Env, conversationId?: string): DurableObjectStub<RigoblockAgent> {
+export function getConversationAgent(env: Env, conversationId?: string): DurableObjectStub<RigoblockThink> {
   if (!env.RIGOBLOCK_AGENT) {
     throw new Error("RIGOBLOCK_AGENT Durable Object binding is required for Think chat");
   }
   const name = conversationId ? `chat:${conversationId}` : `request:${crypto.randomUUID()}`;
-  return env.RIGOBLOCK_AGENT.get(env.RIGOBLOCK_AGENT.idFromName(name)) as DurableObjectStub<RigoblockAgent>;
+  return env.RIGOBLOCK_AGENT.get(env.RIGOBLOCK_AGENT.idFromName(name)) as DurableObjectStub<RigoblockThink>;
 }
 
 class ThinkStreamBridge extends RpcTarget {
@@ -91,25 +90,20 @@ export async function runThinkChat(
 
   const source = conversationId ? messages.slice(-1) : messages;
   const input = source.map(toUiMessage).filter((message): message is UIMessage => message !== null);
-  let result: TurnResult | undefined;
   let bridge: ThinkStreamBridge | undefined;
+  let turnError: string | undefined;
   if (onStreamEvent) {
     bridge = new ThinkStreamBridge(onStreamEvent);
-    await (agent.runTurn as unknown as (options: RunTurnStream) => Promise<void>)({
-      mode: "stream",
-      input,
-      callback: bridge,
-    });
+    await agent.chat(input.at(-1)!, bridge);
   } else {
-    result = await (agent.runTurn as unknown as (options: RunTurnWait) => Promise<TurnResult>)({ mode: "wait", input });
+    turnError = (await agent.saveMessages(input)).error;
   }
   const artifacts = await agent.getTurnArtifacts() as ThinkTurnArtifacts;
-  const resultMessage = result?.message ?? (onStreamEvent
-    ? (await agent.getMessages() as UIMessage[]).filter((message) => message.role === "assistant").at(-1)
-    : undefined);
-  const reply = bridge?.error || (resultMessage
+  const resultMessage = (await agent.getMessages() as UIMessage[])
+    .filter((message) => message.role === "assistant").at(-1);
+  const reply = bridge?.error || turnError || (resultMessage
     ? await agent.replyFromParts(resultMessage.parts)
-    : result?.error || "The agent could not complete this turn.");
+    : "The agent could not complete this turn.");
 
   return {
     reply,

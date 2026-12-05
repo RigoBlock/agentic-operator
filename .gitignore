@@ -4,6 +4,8 @@ dist/
 .dev.vars.*
 !.dev.vars.example
 .wrangler/
+.wrangler-build/
+public/frontend/think-chat.js
 *.log
 .env
 .env.*

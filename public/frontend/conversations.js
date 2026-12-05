@@ -1,11 +1,9 @@
 import {
   apiHeaders,
-  chatEl,
   connectedAddress,
   currentChainId,
   currentConversationId,
   getSavedConversationId,
-  setConversationHistory,
   setCurrentConversationId,
   vaultInput,
 } from './state.js';
@@ -36,15 +34,8 @@ function renderOptions(conversations) {
 
 export async function selectConversation(id) {
   if (!id) return false;
-  const body = await request(`/api/conversations/${id}/messages`);
   setCurrentConversationId(id);
-  setConversationHistory(body.messages || []);
-  const onboarding = document.getElementById('pool-onboarding');
-  chatEl.innerHTML = '';
-  if (onboarding) chatEl.appendChild(onboarding);
-  for (const message of body.messages || []) {
-    window.appendMessage(message.role, message.content, null, true);
-  }
+  window.dispatchEvent(new CustomEvent('rigoblock:conversation', { detail: id }));
   renderOptions(await request('/api/conversations').then((result) => result.conversations));
   return true;
 }
@@ -85,7 +76,7 @@ export async function deleteActiveConversation() {
   if (!currentConversationId) return;
   await request(`/api/conversations/${currentConversationId}`, { method: 'DELETE' });
   setCurrentConversationId(null);
-  setConversationHistory([]);
+  window.dispatchEvent(new CustomEvent('rigoblock:conversation', { detail: null }));
   await restoreConversations();
 }
 

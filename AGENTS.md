@@ -96,6 +96,10 @@ user-supplied key, Workers AI binding, then server OpenAI fallback.
 
 Frontend storage keys are `rigoblock_device_id` and `rigoblock_session_<address>`.
 `apiHeaders()` sends the device/session headers and captures rotated session tokens.
+Browser chat uses Think's native `/agents/rigoblock-agent/chat:<id>` WebSocket channel.
+The Worker authenticates the session and checks conversation ownership before routing;
+Think owns streaming, reconnection, recovery, and transcripts. Browser turns use the same
+prefunded-wallet verification and post-turn actual-cost settlement as Telegram.
 
 ### Telegram
 
@@ -103,12 +107,14 @@ Pairing codes are single-use, 6 characters, and expire after 5 minutes. Five fai
 attempts lock a Telegram user for 15 minutes. Webhooks authenticate with the webhook
 secret and Telegram `from.id`.
 
-The webhook transport is public, but Telegram chat, direct tool chips, and execution
-confirmations are not payment-exempt. `services/telegramBilling.ts` signs from the paired
-operator's prefunded billing wallet, verifies before work, and settles afterward. Missing
-funds or verification failure blocks the request. Execution buttons remain the final
-confirmation boundary. Telegram pairings created before auth v3 are rejected and must be
-re-established, so the session upgrade cannot leave a previously linked attacker connected.
+Think Messengers owns normal Telegram webhook handling, per-thread conversations,
+streaming, and delivery. Only `/start CODE` and `/pair CODE` are intercepted for
+deterministic vault pairing. The webhook transport is public, but Telegram chat and
+execution confirmations are not payment-exempt. `services/telegramBilling.ts` signs from
+the paired operator's prefunded billing wallet, verifies before work, and settles afterward.
+Missing funds or verification failure blocks the request. Stored-operation confirmation
+remains the final execution boundary. Telegram pairings created before auth v3 are rejected
+and must be re-established, so the session upgrade cannot leave a previously linked attacker connected.
 
 ## Safety guarantees
 
