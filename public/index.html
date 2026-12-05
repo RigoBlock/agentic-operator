@@ -1,31 +1,33 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-mode="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; font-src 'self';" />
   <link rel="icon" type="image/png" href="/favicon.png" />
   <title>Rigoblock Trader</title>
+  <link rel="stylesheet" href="/css/kumo.css" />
   <link rel="stylesheet" href="/css/base.css" />
   <link rel="stylesheet" href="/css/chat.css" />
   <link rel="stylesheet" href="/css/components.css" />
   <link rel="stylesheet" href="/css/modals.css" />
 </head>
 <body>
-  <header>
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-    </svg>
-    <h1>Trader</h1>
-    <span id="vault-status" class="vault-info-badge"></span>
-    <span id="chain-display" class="chain-badge">Ethereum</span>
+  <header class="app-header">
+    <div class="brand-block">
+      <div class="brand-mark">R</div>
+      <div>
+        <h1>Rigoblock</h1>
+        <p>Trading agent</p>
+      </div>
+    </div>
     <div class="header-actions">
-      <select id="conversation-select" class="btn-sm" title="Conversation" aria-label="Conversation"></select>
-      <button id="new-chat-btn" class="btn-sm" type="button">New chat</button>
-      <button id="delete-chat-btn" class="btn-sm" type="button" title="Delete conversation">Delete</button>
+      <span id="vault-status" class="vault-info-badge"></span>
+      <span id="chain-display" class="chain-badge">Ethereum</span>
+      <span id="agent-status"></span>
       <span id="wallet-addr" class="addr"></span>
-      <button id="connect-btn" class="btn-sm" onclick="openWalletPicker()">Connect Wallet</button>
-      <button class="btn-icon" onclick="openSettings()" title="Settings">
+      <button id="connect-btn" class="btn-sm primary" onclick="openWalletPicker()">Connect Wallet</button>
+      <button class="btn-icon" onclick="openSettings()" title="Settings" aria-label="Settings">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
@@ -33,10 +35,22 @@
       </button>
     </div>
   </header>
+  <div class="conversation-toolbar">
+    <div class="conversation-picker">
+      <span class="toolbar-label">Conversation</span>
+      <select id="conversation-select" title="Conversation" aria-label="Conversation"><option value="">No conversations</option></select>
+    </div>
+    <div class="conversation-actions">
+      <button id="new-chat-btn" class="btn-sm" type="button" title="Start a new conversation"><span aria-hidden="true">＋</span> New chat</button>
+      <button id="delete-chat-btn" class="btn-icon danger" type="button" title="Delete current conversation" aria-label="Delete current conversation">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v7m4-7v7"/></svg>
+      </button>
+    </div>
+  </div>
 
   <!-- Settings modal (vault, network, AI, delegation) -->
   <div id="settings-modal" class="modal-overlay" onclick="if(event.target===this)closeModal('settings-modal')">
-    <div class="modal-content" style="max-width: 520px;">
+    <div class="modal-content" style="max-width: 760px;">
       <div class="settings-header">
         <h3 style="margin: 0;">Settings</h3>
         <div class="settings-header-actions">
@@ -87,7 +101,7 @@
         </div>
         <div>
           <label for="inference-daily-limit" style="font-size: 14px; color: var(--muted); display: block; margin-bottom: 6px;">Rolling 24-hour inference limit (USDC)</label>
-          <input id="inference-daily-limit" type="number" min="0" max="10000" step="0.01" placeholder="No limit" onchange="onInferenceLimitChange()" style="width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;" />
+          <input id="inference-daily-limit" type="number" min="0" max="10000" step="0.01" value="10" placeholder="10" required onchange="onInferenceLimitChange()" style="width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 15px; outline: none;" />
         </div>
       </div>
 
@@ -128,7 +142,7 @@
               <input id="nav-shield-threshold" type="number" min="1" max="100" step="1" value="10" onchange="onNavShieldThresholdChange()" />
               <span>%</span>
               <button id="nav-shield-reset" class="saved-vaults-btn" onclick="resetNavShieldThreshold()" style="display: none;">Reset</button>
-              <button id="nav-shield-disable" class="saved-vaults-btn" onclick="disableNavShieldThreshold()" style="color: var(--error); border-color: var(--error); background: rgba(248,81,73,0.08);">Disable</button>
+              <button id="nav-shield-disable" class="btn-icon danger" onclick="disableNavShieldThreshold()" title="Disable NAV Shield for 10 minutes" aria-label="Disable NAV Shield for 10 minutes">×</button>
             </div>
             <span id="nav-shield-status" style="display: none; font-size: 11px; color: var(--warn);"></span>
           </div>
@@ -273,19 +287,19 @@
     <div class="modal-content" style="max-width: 560px;">
       <button class="modal-close" onclick="closeModal('telegram-modal')">&times;</button>
       <h3>⬡ Pair Telegram</h3>
-      <p style="font-size: 21px; color: var(--text-secondary); margin-bottom: 19px;">
+      <p style="font-size: 14px; color: var(--muted); margin-bottom: 16px; line-height: 1.6;">
         Control your pool from Telegram via <a href="https://t.me/RigoVibeBot" target="_blank" rel="noopener" style="color: var(--accent);">@RigoVibeBot</a> — trade, check positions, and manage your vault without a wallet app.
       </p>
-      <div id="telegram-pair-status" style="font-size: 19px; margin-bottom: 16px;"></div>
+      <div id="telegram-pair-status" style="font-size: 13px; margin-bottom: 16px;"></div>
       <div id="telegram-pair-code" style="display:none; text-align: center; margin: 19px 0;">
-        <div style="font-size: 18px; color: var(--text-secondary); margin-bottom: 11px;">Your pairing code:</div>
-        <code id="telegram-code-value" style="font-size: 38px; letter-spacing: 5px; font-weight: 700; color: var(--accent); user-select: all; cursor: pointer;"></code>
-        <div style="font-size: 18px; color: var(--text-secondary); margin-top: 11px;">Expires in 5 minutes</div>
+        <div style="font-size: 13px; color: var(--muted); margin-bottom: 8px;">Your pairing code:</div>
+        <code id="telegram-code-value" style="font-size: 30px; letter-spacing: 5px; font-weight: 700; color: var(--accent); user-select: all; cursor: pointer;"></code>
+        <div style="font-size: 12px; color: var(--muted); margin-top: 8px;">Expires in 5 minutes</div>
       </div>
       <div id="telegram-bot-link" style="display:none; text-align: center; margin-bottom: 16px;">
-        <a id="telegram-bot-url" href="https://t.me/RigoVibeBot" target="_blank" rel="noopener" class="btn-confirm" style="display: inline-block; text-decoration: none; font-size: 22px; padding: 16px 32px;">Open in Telegram →</a>
+        <a id="telegram-bot-url" href="https://t.me/RigoVibeBot" target="_blank" rel="noopener" class="btn-confirm" style="display: inline-block; text-decoration: none; font-size: 14px; padding: 11px 20px;">Open in Telegram →</a>
       </div>
-      <div style="font-size: 18px; color: var(--text-secondary); padding: 13px; background: rgba(255,255,255,0.03); border-radius: 8px; margin-bottom: 16px;">
+      <div style="font-size: 13px; color: var(--muted); line-height: 1.7; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 16px;">
         <b>Steps:</b><br>
         1. Click "Generate Code" below<br>
         2. Click the "Open in Telegram" button<br>
@@ -303,26 +317,34 @@
     <div class="modal-content">
       <button class="modal-close" onclick="closeModal('tx-modal')">&times;</button>
       <h3>Confirm Transaction</h3>
-      <div id="tx-description" style="margin-bottom: 20px; font-size: 28px; color: var(--accent);"></div>
+      <div id="tx-description" style="margin-bottom: 16px; font-size: 20px; color: var(--accent);"></div>
       <div class="tx-detail" id="tx-details"></div>
       <div class="tx-actions">
         <button class="btn-cancel" onclick="closeModal('tx-modal')">Cancel</button>
         <button class="btn-confirm" id="tx-confirm-btn" onclick="confirmTransaction()">Swap</button>
       </div>
-      <div id="tx-status" style="margin-top: 20px; font-size: 24px;"></div>
+      <div id="tx-status" style="margin-top: 16px; font-size: 14px;"></div>
     </div>
   </div>
 
-  <div id="chat">
-    <div id="pool-onboarding" class="onboarding-card" style="display:none;">
-      <h3>🏊 Get Started</h3>
-      <p>You don't have a vault address set. Paste an existing pool address above, or deploy a new smart pool.</p>
-      <div class="onboarding-actions">
-        <button onclick="document.getElementById('vault-input').focus()">Paste Address</button>
-        <button class="primary" onclick="openDeployPoolModal()">Deploy New Pool</button>
-      </div>
+  <main class="app-shell">
+    <div id="chat">
+      <section id="welcome-panel" class="empty-state">
+        <div class="empty-state-icon">R</div>
+        <h2>Trade with your vault</h2>
+        <p>Connect your wallet to start a secure conversation with the Rigoblock trading agent.</p>
+        <button class="btn-sm primary" onclick="openWalletPicker()">Connect Wallet</button>
+      </section>
+      <section id="pool-onboarding" class="empty-state" style="display:none;">
+        <div class="empty-state-icon">◇</div>
+        <h2>Select your vault</h2>
+        <p>Choose an existing vault in Settings, or deploy a new smart pool when you are ready.</p>
+        <div class="onboarding-actions">
+          <button class="btn-sm primary" onclick="openSettings()">Select Vault</button>
+          <button class="btn-sm" onclick="openDeployPoolModal()">Deploy New Pool</button>
+        </div>
+      </section>
     </div>
-  </div>
 
   <div id="input-area">
     <div id="delegation-hint">
@@ -347,7 +369,7 @@
         </svg>
       </button>
     </div>
-  </div>
+  </main>
 
   <script type="module" src="/frontend/main.js"></script>
   <script type="module" src="/frontend/webmcp.js"></script>

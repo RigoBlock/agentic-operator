@@ -173,9 +173,11 @@ read-only flags, and prices. Invoke with:
 `POST /api/chat` accepts `messages`, `chainId`, optional vault/operator/auth fields, and
 execution settings. It returns `reply`, optional `transaction`/`transactions`,
 `operationId`, and execution results after broadcast. Optional `conversationId` selects a
-persistent Think conversation; omit it for an ephemeral request-scoped agent. Paid SSE turns
-settle actual token usage after streaming completes. `inferenceDailyLimitUsd` can set a
-rolling 24-hour limit for a verified operator, shared with Telegram turns. Conversation
+persistent Think conversation; omit it for an ephemeral request-scoped agent. Paid turns
+settle actual token usage after completion. Browser streaming uses Think's native WebSocket
+channel rather than a custom SSE protocol. `inferenceDailyLimitUsd` can set a
+rolling 24-hour limit for a verified operator, shared with Telegram turns. The default
+limit is 10 USDC when no operator-specific value is stored. Conversation
 management endpoints live under `/api/conversations` and require operator authentication.
 
 ## Composability and code discipline

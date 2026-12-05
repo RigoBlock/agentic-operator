@@ -2,36 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAgent } from 'agents/react';
 import { useAgentChat } from '@cloudflare/think/react';
+import { Badge } from '@cloudflare/kumo';
 import {
-  apiHeaders, authSignature, captureSessionToken, chatEl,
-  clearSessionToken, commandHistory, connectedAddress, currentChainId,
+  chatEl, commandHistory, connectedAddress, currentChainId,
   enterStoppingMode, exitStoppingMode, executionMode, autoExecuteMode,
-  getSessionToken, inputEl, setAuthSignature, setAuthTimestamp,
-  setHistoryDraft, setHistoryIndex, vaultInput,
-} from '../../public/frontend/state.js';
-import { appendMessage } from '../../public/frontend/chat-ui.js';
-import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '../../public/frontend/settings.js';
-import { openWalletPicker, signAuthMessage } from '../../public/frontend/wallet.js';
-import { handleChatResponse } from '../../public/frontend/chat-transactions.js';
+  inputEl, setHistoryDraft, setHistoryIndex, vaultInput,
+} from '/frontend/state.js';
+import { appendMessage } from '/frontend/chat-ui.js';
+import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/frontend/settings.js';
+import { openWalletPicker } from '/frontend/wallet.js';
+import { ensureOperatorSession } from '/frontend/session.js';
+import { handleChatResponse } from '/frontend/chat-transactions.js';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
-
-async function authenticateSession() {
-  if (getSessionToken() || authSignature) {
-    const response = await fetch('/session', { method: 'POST', headers: apiHeaders() });
-    if (response.ok) {
-      captureSessionToken(response);
-      return;
-    }
-    clearSessionToken();
-    setAuthSignature(null);
-    setAuthTimestamp(null);
-  }
-  if (!authSignature && !(await signAuthMessage())) throw new Error('Authentication was cancelled.');
-  const response = await fetch('/session', { method: 'POST', headers: apiHeaders() });
-  captureSessionToken(response);
-  if (!response.ok) throw new Error('Authentication failed. Please reconnect your wallet.');
-}
 
 function messageText(message) {
   return message.parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
@@ -59,6 +42,7 @@ function ChatBridge({ conversationId }) {
         appendMessage(message.role, text);
       }
     }
+    if (chat.messages.length === 0) window.updateOnboardingVisibility?.();
     chatEl.scrollTop = chatEl.scrollHeight;
   }, [chat.messages]);
 
@@ -77,7 +61,7 @@ function ChatBridge({ conversationId }) {
           openWalletPicker();
           return;
         }
-        await authenticateSession();
+        await ensureOperatorSession();
         const context = {
           vaultAddress: vaultInput.value.trim() || ZERO_VAULT,
           chainId: currentChainId,
@@ -112,7 +96,8 @@ function ChatBridge({ conversationId }) {
     };
   }, [agent, chat.sendMessage, chat.isStreaming]);
 
-  return null;
+  if (!chat.isRecovering && !chat.isStreaming) return null;
+  return <Badge>{chat.isRecovering ? 'Recovering' : 'Thinking'}</Badge>;
 }
 
 function App() {
@@ -125,4 +110,4 @@ function App() {
   return conversationId ? <ChatBridge conversationId={conversationId} /> : null;
 }
 
-createRoot(document.body.appendChild(document.createElement('div'))).render(<App />);
+createRoot(document.getElementById('agent-status')).render(<App />);

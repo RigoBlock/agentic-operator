@@ -43,8 +43,9 @@ owner of browser and Telegram transcripts.
 
 Paid streaming responses verify x402 payment before the turn and settle actual
 input/cached/output token usage at completion. Operators can set a rolling
-24-hour inference spending limit in Settings. Browser and Telegram turns share
-one atomic per-operator budget with reserve/settle/release handling.
+24-hour inference spending limit in Settings, defaulting to 10 USDC when no
+operator-specific value is stored. Browser and Telegram turns share one atomic
+per-operator budget with reserve/settle/release handling.
 
 ## How It Works
 
@@ -285,18 +286,14 @@ yarn deploy:production      # explicit alias
 
 ### Staging
 
-The `staging` Wrangler environment deploys one Worker to
-`https://staging.trader.rigoblock.com`, with a staging KV namespace and Durable
-Object namespaces. It enforces the same authentication and real x402 payments as
-production. Scheduled strategies are disabled initially so staging cannot
-duplicate live production trades. The production Worker and cron configuration
-are unchanged.
+The `staging` Preview belongs to the existing `agentic-operator` Worker and is
+available at `https://staging.trader.rigoblock.com`. It uses staging KV
+and automatically isolated Durable Object storage. It enforces the same
+authentication and real x402 payments as production. Previews have no cron
+triggers, so staging cannot duplicate live production trades.
 
-1. Set each required secret explicitly for staging. Values are not copied from
-   production, and `.dev.vars` is only for local development. The named
-   `staging` environment is separate from the dashboard's "Previews Base"
-   settings; putting secrets only in "Previews Base" does not configure this
-   deployment:
+1. Set secrets in **Previews Base**. They are inherited by newly created Previews,
+   not copied from production, and `.dev.vars` is only for local development:
 
    ```bash
    for key in \
@@ -305,29 +302,31 @@ are unchanged.
      UNISWAP_API_KEY ZEROX_API_KEY COINGECKO_API_KEY OPENAI_API_KEY \
      LIGHTER_RPC_URL LIGHTER_DEVNET_BROWSER_URL LIGHTER_CORE_API_URL \
      TELEGRAM_BOT_TOKEN TELEGRAM_BOT_USERNAME TELEGRAM_WEBHOOK_SECRET; do
-     npx wrangler secret put "$key" --env staging
+     npx wrangler preview base-config secret put "$key"
    done
    ```
 
+   For the already-created `staging` Preview, use `npx wrangler preview secret put
+   <KEY> --name staging` instead; later Base changes affect only new Previews.
    Optional features can use separate credentials or be omitted together with
-   their corresponding functionality. Do not set `APP_ENV` on the deployed
-   Worker; leaving it unset keeps every production auth/payment check enabled.
+   their corresponding functionality. Do not set `APP_ENV` on the Preview;
+   leaving it unset keeps every production auth/payment check enabled.
 
 2. Configure the integrated services below, then deploy:
 
    ```bash
    yarn deploy:staging
-   npx wrangler tail agentic-operator-staging
+   npx wrangler preview secret list --name staging
    ```
 
-   The custom domain requires access to the `rigoblock.com` Cloudflare zone. The
-   fallback `agentic-operator-staging.<account-subdomain>.workers.dev` URL is
-   also enabled. Preview URLs remain enabled for pre-release checks.
+   The custom domain requires access to the `rigoblock.com` Cloudflare zone.
+   `trader.rigoblock.com` serves production and `<preview-name>.trader.rigoblock.com`
+   serves Previews; the
+   fallback `staging-agentic-operator.<account-subdomain>.workers.dev` URL is
+   also available.
 
-3. Enable `[env.staging.triggers]` only after test-vault and automation isolation
-   has been verified. Telegram webhook re-registration runs from the same cron,
-   so with cron disabled the initial webhook must be registered through
-   `/api/telegram/setup`.
+3. Register the initial Telegram webhook through `/api/telegram/setup`. Previews
+   do not run cron, so production strategy schedules are never started there.
 
 #### Integrated-service checklist
 
@@ -344,8 +343,8 @@ are unchanged.
 | Lighter Devnet | Set the three private endpoint secrets separately. A shared devnet reset also affects staging state; use a separate devnet if independent resets are required. Lighter does not use Alchemy sponsorship. |
 | Scheduled strategies / TWAP / NAV sync | Keep staging cron disabled until test vaults, delegation, billing, and notification behavior are verified. Enabling it runs the same strategy engine and can broadcast real transactions. |
 
-For local staging behavior, `yarn dev:staging` uses the staging Wrangler
-configuration with local `.dev.vars` secrets. Local escape hatches still require
+For local staging behavior, `yarn dev:staging` uses the staging public origin
+with local `.dev.vars` secrets. Local escape hatches still require
 `APP_ENV=development` and must never be copied to deployed environment settings.
 
 ## Known Limitations

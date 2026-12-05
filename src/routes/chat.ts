@@ -12,7 +12,7 @@
  */
 
 import { Hono, type Context } from "hono";
-import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, StreamEvent, ChatMessage } from "../types.js";
+import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, ChatMessage } from "../types.js";
 import { runThinkChat } from "../agent/chatTurn.js";
 import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { estimateInferenceCost } from "../services/inferenceCost.js";
@@ -20,12 +20,12 @@ import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from ".
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 
 import { sanitizeError } from "../config.js";
-import { settleInternalX402Payment } from "../middleware/x402.js";
 import { priceToAmount } from "../services/billing.js";
 import {
   releaseInferenceBudget,
   reserveInferenceBudget,
   settleInferenceBudget,
+  DEFAULT_INFERENCE_DAILY_LIMIT_USD,
 } from "../services/inferenceBudget.js";
 import { formatOutcomesMarkdown, executeStoredSimulation } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
@@ -36,11 +36,9 @@ const chat = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 async function reserveChatBudget(env: Env, ctx: RequestContext): Promise<boolean> {
   if (!ctx.operatorAddress) return false;
-  let limit = ctx.inferenceDailyLimitUsd;
-  if (limit === undefined && ctx.operatorVerified) {
-    limit = await env.KV.get<number>(`inference-daily-limit:${ctx.operatorAddress.toLowerCase()}`, "json") ?? undefined;
-  }
-  if (limit === undefined) return false;
+  const limit = ctx.inferenceDailyLimitUsd ?? (ctx.operatorVerified
+    ? await env.KV.get<number>(`inference-daily-limit:${ctx.operatorAddress.toLowerCase()}`, "json")
+    : undefined) ?? DEFAULT_INFERENCE_DAILY_LIMIT_USD;
   if (!Number.isFinite(limit) || limit < 0 || limit > 10_000) {
     throw new AuthError("Inference daily limit must be between 0 and 10000 USDC.", 400);
   }
@@ -327,64 +325,6 @@ chat.post("/", async (c) => {
     if (budgetReserved) {
       budgetEnv = requestEnv;
       budgetOperator = ctx.operatorAddress;
-    }
-
-    // ── SSE streaming mode ──
-    // The middleware verifies payment before the stream and leaves settlement
-    // to the completion path below, once final token usage is known.
-    const wantsStream = body.stream;
-    if (wantsStream) {
-      const encoder = new TextEncoder();
-      const stream = new ReadableStream({
-        async start(controller) {
-          const send = (event: StreamEvent) => {
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-            } catch { /* stream closed */ }
-          };
-
-          try {
-            send({ type: "status", message: "Processing..." });
-
-            const response = await runThinkChat(requestEnv, messages, ctx, body.conversationId, send);
-
-            await finalizeChatResponse(requestEnv, response, ctx, body.confirmExecution, {
-              requestConfirmation: async (transactions, confirmation) => {
-                send({ type: "confirmation_required", transactions, ...confirmation });
-              },
-              onProgress: async (event) => {
-                if (event.type === "start") send({ type: "status", message: "Executing transactions..." });
-              },
-            });
-
-            const payment = c.get("x402Payment");
-            if (payment) {
-              const amount = estimateInferenceCost(messages, response);
-              await settleChatBudget(requestEnv, ctx, budgetReserved, amount);
-              await settleInternalX402Payment(c.env, payment, {
-                [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount }),
-              });
-              send({ type: "settlement", amount });
-            }
-            // Don't send reply as 'text' — that would overwrite the streaming plan block.
-            // The reply is included in the 'done' event and rendered by handleChatResponse.
-            send({ type: "done", response });
-          } catch (err) {
-            const message = sanitizeError(err instanceof Error ? err.message : "Internal error");
-            send({ type: "done", response: { reply: `Error: ${message}` } });
-          } finally {
-            controller.close();
-          }
-        },
-      });
-
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "Connection": "keep-alive",
-        },
-      });
     }
 
     // ── Standard JSON response ──

@@ -49,6 +49,13 @@ vi.mock("../src/agent/chatTurn.js", () => ({
   runThinkChat: mockProcessChat,
 }));
 
+vi.mock("../src/services/inferenceBudget.js", () => ({
+  reserveInferenceBudget: vi.fn(async () => ({ allowed: true })),
+  settleInferenceBudget: vi.fn(),
+  releaseInferenceBudget: vi.fn(),
+  DEFAULT_INFERENCE_DAILY_LIMIT_USD: 10,
+}));
+
 vi.mock("../src/services/execution.js", () => ({
   executeStoredSimulation: mockExecuteStoredSimulation,
   formatOutcomesMarkdown: mockFormatOutcomesMarkdown,
@@ -318,7 +325,7 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('"amount":"$0.0024"');
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0024");
   });
 
   it("uses each deterministic tool's direct endpoint price", async () => {
@@ -393,7 +400,7 @@ describe("POST /api/chat auth gate", () => {
     expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0030");
   });
 
-  it("streams paid responses instead of buffering them as JSON", async () => {
+  it("settles paid JSON responses using reported token usage", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     mockProcessChat.mockResolvedValue({
       reply: "ok",
@@ -422,15 +429,12 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const text = await res.text();
-    expect(text).toContain('"type":"done"');
-    expect(text).toContain('"type":"settlement"');
-    expect(text).toContain('"amount":"$0.0051"');
-    expect(mockSettleInternalX402Payment).toHaveBeenCalledOnce();
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0051");
+    expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 
-  it("keeps SSE streaming when no verified payment context is present", async () => {
+  it("returns JSON when no verified payment context is present", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     const app = createApp();
     const res = await app.request(
@@ -453,9 +457,8 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const text = await res.text();
-    expect(text).toContain('"type":"done"');
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 
   it("still enforces ownership for a REAL vault address (zero-address fix is not a bypass)", async () => {

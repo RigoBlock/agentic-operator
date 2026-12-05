@@ -237,11 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Chat history
   conversationControls();
-  restoreConversations().then((didRestore) => {
-    if (!didRestore) {
-      appendMessage('system', 'Connect your wallet, enter a vault address, and describe a swap.');
-    }
-  });
+  restoreConversations();
 
   // Start strategy poller if vault is set
   const vault = vaultInput.value.trim();

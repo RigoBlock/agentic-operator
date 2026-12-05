@@ -127,7 +127,15 @@ export async function refreshDelegationStatus() {
       fetchAgentBalance(vault);
     }
   } catch {
-    updateDelegationUI(null);
+    updateDelegationUI(delegationState);
+    const badge = document.getElementById('delegation-status-badge');
+    const statusText = document.getElementById('delegation-status-text');
+    const setupBtn = document.getElementById('delegation-setup-btn');
+    badge.className = 'delegation-status stale';
+    statusText.textContent = 'Status unavailable';
+    setupBtn.style.display = '';
+    setupBtn.textContent = 'Retry';
+    setupBtn.onclick = () => refreshDelegationStatus();
   }
 }
 

@@ -8,8 +8,10 @@ import {
   vaultInput,
 } from './state.js';
 import { getAiRequestParams } from './settings.js';
+import { ensureOperatorSession } from './session.js';
 
 async function request(path, options = {}) {
+  await ensureOperatorSession();
   const response = await fetch(path, {
     ...options,
     headers: apiHeaders(options.headers),
@@ -22,7 +24,7 @@ async function request(path, options = {}) {
 function renderOptions(conversations) {
   const select = document.getElementById('conversation-select');
   if (!select) return;
-  select.innerHTML = '';
+  select.innerHTML = conversations.length ? '' : '<option value="">No conversations</option>';
   for (const conversation of conversations) {
     const option = document.createElement('option');
     option.value = conversation.id;
@@ -41,12 +43,15 @@ export async function selectConversation(id) {
 }
 
 export async function createConversation(options = {}) {
-  if (!connectedAddress) return null;
+  if (!connectedAddress) {
+    window.openWalletPicker();
+    return null;
+  }
   const ai = getAiRequestParams();
   const conversation = await request('/api/conversations', {
     method: 'POST',
     body: JSON.stringify({
-      title: options.title || 'New chat',
+      title: options.title || 'Trading chat',
       preset: options.preset || 'trading',
       model: ai.aiModel,
       vaultAddress: vaultInput.value.trim() || undefined,
@@ -68,6 +73,7 @@ export async function restoreConversations() {
     const selected = conversations.find((conversation) => conversation.id === saved) || conversations[0];
     return await selectConversation(selected.id);
   } catch {
+    renderOptions([]);
     return false;
   }
 }

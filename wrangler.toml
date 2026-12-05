@@ -102,6 +102,7 @@ zone_name = "rigoblock.com"
 pattern = "trader.rigoblock.com"
 zone_name = "rigoblock.com"
 custom_domain = true
+previews_enabled = true
 
 # ── CPU time limit ─────────────────────────────────────────────────────
 # DeepSeek reasoning takes 15-20s of active CPU, plus Llama tool pass.
@@ -117,41 +118,27 @@ cpu_ms = 120000
 [triggers]
 crons = ["*/5 * * * *"]
 
-# Isolated staging deployment. Secrets are environment-scoped and must be set
-# separately with `wrangler secret put <KEY> --env staging`.
-[env.staging]
-name = "agentic-operator-staging"
-workers_dev = true
-preview_urls = true
-
-[env.staging.vars]
+# Previews belong to the existing agentic-operator Worker. Each Preview gets
+# isolated Durable Object storage automatically; cron and production routes are
+# deliberately not configurable here.
+[previews.vars]
 PUBLIC_ORIGIN = "https://staging.trader.rigoblock.com"
 
-[env.staging.ai]
+[previews.ai]
 binding = "AI"
 
-[[env.staging.kv_namespaces]]
+[[previews.kv_namespaces]]
 binding = "KV"
 id = "1de3d588f6c5465290886ba358bc6215"
 
-[[env.staging.durable_objects.bindings]]
+[[previews.durable_objects.bindings]]
 name = "PENDING_OPERATIONS"
 class_name = "PendingOperation"
 
-[[env.staging.durable_objects.bindings]]
+[[previews.durable_objects.bindings]]
 name = "RIGOBLOCK_AGENT"
 class_name = "RigoblockAgent"
 
-[[env.staging.durable_objects.bindings]]
+[[previews.durable_objects.bindings]]
 name = "INFERENCE_BUDGET"
 class_name = "InferenceBudget"
-
-[[env.staging.routes]]
-pattern = "staging.trader.rigoblock.com"
-zone_name = "rigoblock.com"
-custom_domain = true
-
-# Do not run production strategies against the same vaults while staging is
-# being validated. Enable deliberately after test-vault isolation is confirmed.
-[env.staging.triggers]
-crons = []

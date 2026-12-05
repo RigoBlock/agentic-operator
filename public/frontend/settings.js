@@ -116,7 +116,7 @@ const INFERENCE_LIMIT_KEY = 'rigoblock_inference_daily_limit';
 
 function getInferenceDailyLimit() {
   const stored = localStorage.getItem(INFERENCE_LIMIT_KEY);
-  if (stored === null || stored === '') return undefined;
+  if (stored === null || stored === '') return 10;
   const value = Number(stored);
   return Number.isFinite(value) ? value : undefined;
 }
@@ -124,8 +124,8 @@ function getInferenceDailyLimit() {
 async function onInferenceLimitChange() {
   const input = document.getElementById('inference-daily-limit');
   const previous = getInferenceDailyLimit();
-  const limitUsd = input.value.trim() === '' ? null : Number(input.value);
-  if (limitUsd !== null && (!Number.isFinite(limitUsd) || limitUsd < 0 || limitUsd > 10000)) {
+  const limitUsd = Number(input.value);
+  if (input.value.trim() === '' || !Number.isFinite(limitUsd) || limitUsd < 0 || limitUsd > 10000) {
     appendMessage('system', 'Inference limit must be between 0 and 10000 USDC.');
     input.value = previous ?? '';
     return;
@@ -625,7 +625,7 @@ function restoreTradeSettings() {
   // value this wallet saved so the panel reflects the persisted default)
   document.getElementById('sync-tolerance').value =
     localStorage.getItem(syncToleranceKey()) ?? String(DEFAULT_SYNC_TOLERANCE_PCT);
-  document.getElementById('inference-daily-limit').value = getInferenceDailyLimit() ?? '';
+  document.getElementById('inference-daily-limit').value = getInferenceDailyLimit();
 }
 
 function toggleTestnet() {

@@ -180,8 +180,6 @@ export interface ChatRequest {
    * exact finalized transaction without re-running the LLM.
    */
   operationId?: string;
-  /** When true, response is streamed as SSE events instead of a single JSON blob */
-  stream?: boolean;
   /** User-provided AI API key (OpenRouter, Anthropic, or OpenAI) */
   aiApiKey?: string;
   /** AI model identifier (e.g. "anthropic/claude-sonnet-4" or "kimi-k3.1-pro-highspeed") */
@@ -305,20 +303,6 @@ export interface ChatResponse {
   /** Token usage across every LLM call in this request (drives x402 settlement on /api/chat) */
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number };
 }
-
-// ── SSE Stream Events ─────────────────────────────────────────────────
-/** Events emitted during SSE streaming of /api/chat responses */
-export type StreamEvent =
-  | { type: "status"; message: string }
-  | { type: "reasoning"; content: string }
-  | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: string; result: string; error?: boolean; metadata?: Record<string, unknown> }
-  | { type: "transaction"; transaction: UnsignedTransaction }
-  | { type: "confirmation_required"; transactions: UnsignedTransaction[]; reply: string; operationId: string }
-  | { type: "chain_switch"; chainId: number }
-  | { type: "text"; content: string }
-  | { type: "settlement"; amount: string }
-  | { type: "done"; response: ChatResponse };
 
 // ── Agent Wallet ──────────────────────────────────────────────────────
 /** Stored agent wallet info (private key is encrypted in KV) */

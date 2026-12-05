@@ -37,6 +37,8 @@ function renderRichContent(text) {
 }
 
 function appendMessage(role, content, extras = {}, isRestore = false) {
+  document.getElementById('welcome-panel')?.style.setProperty('display', 'none');
+  document.getElementById('pool-onboarding')?.style.setProperty('display', 'none');
   const div = document.createElement('div');
   div.className = `msg ${role}`;
   if (content) {

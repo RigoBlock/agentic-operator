@@ -31,6 +31,7 @@ import {
   releaseInferenceBudget,
   reserveInferenceBudget,
   settleInferenceBudget,
+  DEFAULT_INFERENCE_DAILY_LIMIT_USD,
 } from "../services/inferenceBudget.js";
 import { recordConversationTurn } from "../routes/conversations.js";
 import { verifyOperatorOwnership } from "../services/auth.js";
@@ -169,8 +170,8 @@ export class RigoblockThink extends Think<Env> {
     const operatorAddress = this.configuration.context.operatorAddress;
     if (!operatorAddress) throw new Error("Authentication required");
     this.internalPayment = await prepareTelegramPayment(this.env, operatorAddress, "POST", "/api/chat");
-    const limit = await this.env.KV.get<number>(`inference-daily-limit:${operatorAddress.toLowerCase()}`, "json");
-    if (limit === null) return;
+    const limit = await this.env.KV.get<number>(`inference-daily-limit:${operatorAddress.toLowerCase()}`, "json")
+      ?? DEFAULT_INFERENCE_DAILY_LIMIT_USD;
     const result = await reserveInferenceBudget(
       this.env,
       operatorAddress,

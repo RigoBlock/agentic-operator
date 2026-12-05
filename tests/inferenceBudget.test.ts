@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { InferenceBudget } from "../src/services/inferenceBudget.js";
+import { DEFAULT_INFERENCE_DAILY_LIMIT_USD, InferenceBudget } from "../src/services/inferenceBudget.js";
 
 function budget() {
   const records = new Map<string, unknown>();
@@ -26,6 +26,10 @@ function call(instance: InferenceBudget, input: Record<string, unknown>): Promis
 }
 
 describe("rolling inference budget", () => {
+  it("defaults operators to 10 USDC per rolling 24 hours", () => {
+    expect(DEFAULT_INFERENCE_DAILY_LIMIT_USD).toBe(10);
+  });
+
   it("reserves, settles, and releases atomically within a 24-hour window", async () => {
     const instance = budget();
     const limitMicro = "30000";

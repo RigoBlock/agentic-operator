@@ -264,12 +264,10 @@ async function validateVault() {
    ================================================================ */
 function updateOnboardingVisibility() {
   const onboarding = document.getElementById('pool-onboarding');
+  const welcome = document.getElementById('welcome-panel');
   const vault = vaultInput.value.trim();
-  if (!vault || vault.length < 42) {
-    onboarding.style.display = '';
-  } else {
-    onboarding.style.display = 'none';
-  }
+  if (welcome) welcome.style.display = connectedAddress ? 'none' : '';
+  if (onboarding) onboarding.style.display = connectedAddress && vault.length < 42 ? '' : 'none';
 }
 
 // Listen on vault input changes

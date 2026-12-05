@@ -2,6 +2,7 @@ import type { Env } from "../types.js";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 export const CHAT_UPTO_MICRO_USDC = 20_000n;
+export const DEFAULT_INFERENCE_DAILY_LIMIT_USD = 10;
 
 interface BudgetRecord {
   windowStart: number;

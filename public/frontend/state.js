@@ -52,7 +52,10 @@ export function getSavedConversationId() {
 }
 export function setPendingTx(v) { pendingTx = v; }
 export function setActiveProvider(v) { activeProvider = v; }
-export function setConnectedAddress(v) { connectedAddress = v; }
+export function setConnectedAddress(v) {
+  connectedAddress = v;
+  window.updateOnboardingVisibility?.();
+}
 export function setAuthSignature(v) { authSignature = v; }
 export function setAuthTimestamp(v) { authTimestamp = v; }
 export function setProviderListenersAttached(v) { providerListenersAttached = v; }
