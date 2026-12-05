@@ -44,6 +44,7 @@ import {
 } from "@account-kit/infra";
 import { getRpcUrl } from "../config.js";
 import { getEnv } from "./envContext.js";
+import { getPublicOrigin } from "./publicOrigin.js";
 
 // ── Alchemy Chain Map ────────────────────────────────────────────────
 
@@ -248,7 +249,7 @@ export async function executeSponsoredCalls(
       apiKey: alchemyKey,
       fetchOptions: {
         headers: {
-          Origin: "https://trader.rigoblock.com",
+          Origin: getPublicOrigin(),
         },
       },
     });
@@ -401,7 +402,7 @@ export async function getSponsoredCallsStatus(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Origin: "https://trader.rigoblock.com",
+      Origin: getPublicOrigin(),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",

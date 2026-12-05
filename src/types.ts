@@ -27,6 +27,8 @@ export type VerifiedOperatorAuth = {
 export type AppVariables = {
   /** Set to true by x402 middleware when payment is verified */
   x402Paid?: boolean;
+  /** Verified payment retained for deferred settlement after streaming. */
+  x402Payment?: import("./middleware/x402.js").VerifiedInternalPayment;
   /** Set to true by operator-auth middleware when the operator signature is verified */
   operatorAuthVerified?: boolean;
   /**
@@ -47,10 +49,17 @@ export interface Env {
   KV: KVNamespace;
   /** Atomic stored-operation confirmation/consume state. Optional in unit tests. */
   PENDING_OPERATIONS?: DurableObjectNamespace;
+  /** Think conversation agents. Optional in unit tests that do not use chat. */
+  RIGOBLOCK_AGENT?: DurableObjectNamespace<import("./agent/RigoblockThink.js").RigoblockThink>;
+  /** Atomic rolling 24-hour inference budget per operator. */
+  INFERENCE_BUDGET?: DurableObjectNamespace;
 
   // Cloudflare AI binding (configured in wrangler.toml [ai]) — runs catalog models
   // (default: moonshotai/kimi-k3.1-pro-highspeed) directly through Cloudflare AI.
   AI?: Ai;
+
+  /** Canonical application origin used for discovery links and provider Origin headers. */
+  PUBLIC_ORIGIN?: string;
 
   // Secrets (wrangler secret put)
   OPENAI_API_KEY?: string;  // Optional fallback LLM provider
@@ -61,6 +70,7 @@ export interface Env {
   ALCHEMY_GAS_POLICY_ID?: string; // Alchemy Gas Manager policy ID (optional, enables sponsored gas)
   GAS_SPENDING_LIMIT_USD?: string; // Per-wallet daily gas sponsorship limit in USD (default: 5)
   TELEGRAM_BOT_TOKEN?: string;        // Telegram Bot API token (optional, enables Telegram control)
+  TELEGRAM_BOT_USERNAME?: string;     // Bot username without @, used by Think Messengers
   TELEGRAM_WEBHOOK_SECRET?: string;   // Dedicated webhook secret (recommended). If absent, falls back to deriving from CDP_WALLET_SECRET.
   // Deployment environment marker. The ONLY value that enables the dev escape
   // hatches below is exactly "development". Unset (production default) means
@@ -139,17 +149,6 @@ export interface TelegramPairingCode {
   createdAt: number;
 }
 
-/** Per-user Telegram conversation state — stored in KV as `tg-conv:{telegramUserId}` */
-export interface TelegramConversation {
-  messages: ChatMessage[];
-  /** Vault address for this conversation */
-  vaultAddress: Address;
-  /** Chain ID */
-  chainId: number;
-  /** Last activity timestamp (for TTL cleanup) */
-  lastActivity: number;
-}
-
 // ── Chat types ────────────────────────────────────────────────────────
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -159,6 +158,8 @@ export interface ChatMessage {
 
 export interface ChatRequest {
   messages: ChatMessage[];
+  /** Persistent Think conversation. Omit for an ephemeral request-scoped agent. */
+  conversationId?: string;
   /** The vault address the operator is managing (from frontend) */
   vaultAddress: string;
   /** Chain ID the vault lives on (from frontend) */
@@ -179,8 +180,6 @@ export interface ChatRequest {
    * exact finalized transaction without re-running the LLM.
    */
   operationId?: string;
-  /** When true, response is streamed as SSE events instead of a single JSON blob */
-  stream?: boolean;
   /** User-provided AI API key (OpenRouter, Anthropic, or OpenAI) */
   aiApiKey?: string;
   /** AI model identifier (e.g. "anthropic/claude-sonnet-4" or "kimi-k3.1-pro-highspeed") */
@@ -196,6 +195,8 @@ export interface ChatRequest {
    * receive the global default (100 bps = 1%).
    */
   slippageBps?: number;
+  /** Optional rolling 24-hour inference spending limit in USDC. */
+  inferenceDailyLimitUsd?: number;
 }
 
 export interface ToolCallResult {
@@ -302,19 +303,6 @@ export interface ChatResponse {
   /** Token usage across every LLM call in this request (drives x402 settlement on /api/chat) */
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number };
 }
-
-// ── SSE Stream Events ─────────────────────────────────────────────────
-/** Events emitted during SSE streaming of /api/chat responses */
-export type StreamEvent =
-  | { type: "status"; message: string }
-  | { type: "reasoning"; content: string }
-  | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: string; result: string; error?: boolean; metadata?: Record<string, unknown> }
-  | { type: "transaction"; transaction: UnsignedTransaction }
-  | { type: "confirmation_required"; transactions: UnsignedTransaction[]; reply: string; operationId: string }
-  | { type: "chain_switch"; chainId: number }
-  | { type: "text"; content: string }
-  | { type: "done"; response: ChatResponse };
 
 // ── Agent Wallet ──────────────────────────────────────────────────────
 /** Stored agent wallet info (private key is encrypted in KV) */
@@ -434,6 +422,8 @@ export interface RequestContext {
   contextDocs?: string[];
   /** Default slippage tolerance in basis points. Resolved from: request body → KV → 100; only integer values are honored and effective value is clamped to [10, 500]. */
   slippageBps?: number;
+  /** Optional rolling 24-hour inference spending limit in USDC. */
+  inferenceDailyLimitUsd?: number;
 }
 
 // ── Swap intent ───────────────────────────────────────────────────────

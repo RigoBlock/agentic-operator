@@ -12,9 +12,8 @@ export const stopIcon = document.getElementById('stop-icon');
 export const vaultInput = document.getElementById('vault-input');
 
 // ── Mutable State ─────────────────────────────────────────────────────
-export let activeAbortController = null;
 export let currentChainId = 1;
-export let conversationHistory = [];
+export let currentConversationId = null;
 export let pendingTx = null; // unsigned transaction awaiting signature
 export const discoveredProviders = [];
 export let activeProvider = null;
@@ -24,7 +23,6 @@ export let authTimestamp = null;  // timestamp used in signed message
 export let providerListenersAttached = false; // prevent duplicate event listeners
 export let strategyPollTimer = null; // strategy events polling interval
 export let lastEventTimestamp = 0;  // last seen strategy event timestamp
-export let multiStepActive = false; // true when agent response indicates a multi-step plan
 export let executionMode = 'manual'; // 'manual' | 'delegated'
 export let autoExecuteMode = 'confirm'; // 'autonomous' | 'confirm' — only relevant when executionMode === 'delegated'
 export let delegationState = null;   // cached delegation status from backend
@@ -41,18 +39,28 @@ export let afterValidateVault = null;
 export function setAfterValidateVault(fn) { afterValidateVault = fn; }
 
 // Setters for mutable state (modules must use these to update shared state)
-export function setActiveAbortController(v) { activeAbortController = v; }
 export function setCurrentChainId(v) { currentChainId = v; }
-export function setConversationHistory(v) { conversationHistory = v; }
+export function setCurrentConversationId(v) {
+  currentConversationId = v;
+  if (connectedAddress) {
+    if (v) localStorage.setItem(`rigoblock_conversation_${connectedAddress.toLowerCase()}`, v);
+    else localStorage.removeItem(`rigoblock_conversation_${connectedAddress.toLowerCase()}`);
+  }
+}
+export function getSavedConversationId() {
+  return connectedAddress ? localStorage.getItem(`rigoblock_conversation_${connectedAddress.toLowerCase()}`) : null;
+}
 export function setPendingTx(v) { pendingTx = v; }
 export function setActiveProvider(v) { activeProvider = v; }
-export function setConnectedAddress(v) { connectedAddress = v; }
+export function setConnectedAddress(v) {
+  connectedAddress = v;
+  window.updateOnboardingVisibility?.();
+}
 export function setAuthSignature(v) { authSignature = v; }
 export function setAuthTimestamp(v) { authTimestamp = v; }
 export function setProviderListenersAttached(v) { providerListenersAttached = v; }
 export function setStrategyPollTimer(v) { strategyPollTimer = v; }
 export function setLastEventTimestamp(v) { lastEventTimestamp = v; }
-export function setMultiStepActive(v) { multiStepActive = v; }
 export function setExecutionMode(v) { executionMode = v; }
 export function setAutoExecuteMode(v) { autoExecuteMode = v; }
 export function setDelegationState(v) { delegationState = v; }
@@ -92,7 +100,6 @@ export function getChainDetails() { return chainDetails; }
 // ── Helpers ───────────────────────────────────────────────────────────
 
 export function enterStoppingMode(controller, onStop) {
-  activeAbortController = controller;
   sendBtn.disabled = false;
   sendBtn.classList.add('stopping');
   sendBtn.title = 'Stop';
@@ -102,7 +109,6 @@ export function enterStoppingMode(controller, onStop) {
 }
 
 export function exitStoppingMode() {
-  activeAbortController = null;
   sendBtn.disabled = false;
   sendBtn.classList.remove('stopping');
   sendBtn.title = 'Send';
@@ -111,8 +117,6 @@ export function exitStoppingMode() {
   stopIcon.style.display = 'none';
 }
 
-// ── Chat persistence (sessionStorage — survives refresh, clears on tab close) ──
-const CHAT_STORAGE_KEY = 'rigoblock_chat_history';
 const GMX_CACHE_KEY = 'rigoblock_last_gmx_positions';
 
 export function setLastGmxPositions(positions) {
@@ -125,64 +129,6 @@ export function getLastGmxPositions() {
   try {
     return JSON.parse(sessionStorage.getItem(GMX_CACHE_KEY) || '[]');
   } catch { return []; }
-}
-
-export function persistChat() {
-  try {
-    const vault = vaultInput.value.trim();
-    if (!vault) return;
-    const deduped = [];
-    for (const msg of conversationHistory) {
-      const last = deduped[deduped.length - 1];
-      if (!last || last.role !== msg.role || last.content !== msg.content) {
-        deduped.push(msg);
-      }
-    }
-    conversationHistory = deduped;
-    sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({
-      vault, chainId: currentChainId, messages: conversationHistory.slice(-40),
-    }));
-  } catch { /* quota exceeded — ignore */ }
-}
-
-export function restoreChat() {
-  try {
-    const raw = sessionStorage.getItem(CHAT_STORAGE_KEY);
-    if (!raw) return false;
-    const saved = JSON.parse(raw);
-    const vault = vaultInput.value.trim();
-    if (saved.vault?.toLowerCase() !== vault?.toLowerCase()) return false;
-    conversationHistory = saved.messages || [];
-    if (conversationHistory.length === 0) return false;
-    const onboarding = document.getElementById('pool-onboarding');
-    chatEl.innerHTML = '';
-    if (onboarding) chatEl.appendChild(onboarding);
-    const rendered = new Set();
-    const cachedPositions = getLastGmxPositions();
-    for (const msg of conversationHistory) {
-      // Repair entries persisted before the echo fix: content stored as
-      // "<text>\n\n<text>" (tool result duplicated the reply). Collapse only
-      // when the content is byte-for-byte two identical halves.
-      if (msg.role === 'assistant' && typeof msg.content === 'string') {
-        const c = msg.content;
-        const half = (c.length - 2) / 2;
-        if (Number.isInteger(half) && half > 0 &&
-            c.slice(half, half + 2) === '\n\n' &&
-            c.slice(0, half) === c.slice(half + 2)) {
-          msg.content = c.slice(0, half);
-        }
-      }
-      const key = `${msg.role}:${msg.content}`;
-      if (rendered.has(key)) continue;
-      rendered.add(key);
-      const isGmxPositions = msg.role === 'assistant' && msg.content.includes('📊 GMX Positions');
-      const extras = isGmxPositions && cachedPositions.length > 0
-        ? { gmxPositions: cachedPositions }
-        : null;
-      window.appendMessage(msg.role, msg.content, extras, true);
-    }
-    return true;
-  } catch { return false; }
 }
 
 export function apiHeaders(extra) {

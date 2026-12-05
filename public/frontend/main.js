@@ -15,25 +15,15 @@ import {
   setExecutionMode, setDelegationState,
   currentChainId,
   connectedAddress,
-  restoreChat,
   commandHistory, historyIndex, historyDraft,
   setHistoryIndex, setHistoryDraft,
 } from './state.js';
 
-import {
-  appendMessage, renderRichContent, makeReasoningBlock,
-  linkifyMarkdownInCell, linkifyUrls,
-} from './chat-ui.js';
+import { appendMessage, renderRichContent } from './chat-ui.js';
 
-import {
-  sendMessage, handleChatResponse, autoProgressAfterTx,
-} from './chat-stream.js';
-
-import {
-  parseDirectToolCall, invokeDirectTool,
-  enhanceGmxPositions, closeGmxPosition, modifyGmxSize,
-  modifyGmxCollateral, refreshGmxPositions,
-} from './chat-ui.js';
+import './think-chat.js';
+import { handleChatResponse } from './chat-transactions.js';
+import { conversationControls, restoreConversations } from './conversations.js';
 
 import {
   showTransactionModal, confirmTransaction,
@@ -67,6 +57,7 @@ import {
   toggleTestnet, applyTestnetState, updateChainDisplay,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams,
+  getInferenceDailyLimit, onInferenceLimitChange,
 } from './settings.js';
 
 import {
@@ -91,7 +82,7 @@ import {
 } from './delegation-revoke.js';
 
 import {
-  openTelegramPairing, resetTelegramPairing, generateTelegramCode,
+  openTelegramPairing, resetTelegramPairing, generateTelegramCode, loadTelegramBotInfo,
 } from './telegram.js';
 
 import {
@@ -103,9 +94,7 @@ import {
 
 // Chat & TX
 window.appendMessage = appendMessage;
-window.sendMessage = sendMessage;
 window.handleChatResponse = handleChatResponse;
-window.autoProgressAfterTx = autoProgressAfterTx;
 window.showTransactionModal = showTransactionModal;
 window.showDelegatedConfirmation = showDelegatedConfirmation;
 window.confirmDelegatedExecution = confirmDelegatedExecution;
@@ -117,6 +106,7 @@ window.showManualTxCard = showManualTxCard;
 window.signManualTxCard = signManualTxCard;
 window.pollPendingTx = pollPendingTx;
 window.confirmTransaction = confirmTransaction;
+window.restoreConversations = restoreConversations;
 
 // Wallet
 window.openWalletPicker = openWalletPicker;
@@ -132,6 +122,7 @@ window.closeModal = closeModal;
 window.openSettings = openSettings;
 window.toggleAiSettings = toggleAiSettings;
 window.onAiProviderChange = onAiProviderChange;
+window.onInferenceLimitChange = onInferenceLimitChange;
 window.toggleTestnet = toggleTestnet;
 window.applyTestnetState = applyTestnetState;
 window.onSlippageChange = onSlippageChange;
@@ -173,14 +164,6 @@ window.generateTelegramCode = generateTelegramCode;
 window.openDeployPoolModal = openDeployPoolModal;
 window.deploySmartPool = deploySmartPool;
 
-// Direct tools
-window.parseDirectToolCall = parseDirectToolCall;
-window.invokeDirectTool = invokeDirectTool;
-window.closeGmxPosition = closeGmxPosition;
-window.modifyGmxSize = modifyGmxSize;
-window.modifyGmxCollateral = modifyGmxCollateral;
-window.refreshGmxPositions = refreshGmxPositions;
-
 // ── Event Listeners ───────────────────────────────────────────────────
 
 // Send button
@@ -194,7 +177,7 @@ inputEl.addEventListener('input', () => {
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    sendMessage();
+    window.sendMessage();
     return;
   }
   // Command history (up/down arrow)
@@ -234,6 +217,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // best-effort: the app works fine when this fails or returns nothing.
   fetchChainDetails();
 
+  loadTelegramBotInfo();
+
   // Restore persisted settings
   loadAiSettings();
   restoreTradeSettings();
@@ -251,11 +236,8 @@ document.addEventListener('DOMContentLoaded', () => {
   syncExecutionMode();
 
   // Chat history
-  const didRestore = restoreChat();
-  if (!didRestore) {
-    // First-load greeting
-    appendMessage('system', 'Connect your wallet, enter a vault address, and describe a swap.');
-  }
+  conversationControls();
+  restoreConversations();
 
   // Start strategy poller if vault is set
   const vault = vaultInput.value.trim();

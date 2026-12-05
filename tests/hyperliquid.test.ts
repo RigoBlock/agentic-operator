@@ -14,7 +14,6 @@ import {
   type HlApiPosition,
   type HlOpenOrder,
 } from "../src/services/hyperliquid.js";
-import { tryFastPathHyperliquid } from "../src/llm/client.js";
 
 const { mockCall } = vi.hoisted(() => ({ mockCall: vi.fn() }));
 
@@ -104,52 +103,6 @@ describe("normalizeHlOpenOrder", () => {
     const o = normalizeHlOpenOrder({ ...base, side: "B", reduceOnly: true }, 1, 4);
     expect(o.reduceOnly).toBe(true);
     expect(o.side).toBe("short");
-  });
-});
-
-describe("tryFastPathHyperliquid", () => {
-  it("routes positions/account queries without the LLM", () => {
-    expect(tryFastPathHyperliquid("show my hyperliquid positions"))
-      .toEqual({ name: "hyperliquid_get_positions", args: {} });
-    expect(tryFastPathHyperliquid("hyperliquid account"))
-      .toEqual({ name: "hyperliquid_get_positions", args: {} });
-  });
-
-  it("routes market listing", () => {
-    expect(tryFastPathHyperliquid("hyperliquid markets"))
-      .toEqual({ name: "hyperliquid_get_markets", args: {} });
-  });
-
-  it("routes deposits", () => {
-    expect(tryFastPathHyperliquid("deposit 500 usdc to hyperliquid"))
-      .toEqual({ name: "hyperliquid_deposit", args: { amount: "500" } });
-    expect(tryFastPathHyperliquid("hyperliquid deposit 1,250"))
-      .toEqual({ name: "hyperliquid_deposit", args: { amount: "1250" } });
-  });
-
-  it("routes full closes with the coin only (backend resolves size/direction)", () => {
-    expect(tryFastPathHyperliquid("close my BTC long on hyperliquid"))
-      .toEqual({ name: "hyperliquid_limit_order", args: { coin: "BTC", close: true } });
-  });
-
-  it("routes open/increase with explicit size", () => {
-    expect(tryFastPathHyperliquid("long 0.5 BTC on hyperliquid"))
-      .toEqual({ name: "hyperliquid_limit_order", args: { coin: "BTC", side: "buy", size: "0.5" } });
-    expect(tryFastPathHyperliquid("short 10 SOL on hyperliquid"))
-      .toEqual({ name: "hyperliquid_limit_order", args: { coin: "SOL", side: "sell", size: "10" } });
-  });
-
-  it("routes open/increase with notional USD", () => {
-    expect(tryFastPathHyperliquid("buy $3000 of BTC on hyperliquid"))
-      .toEqual({ name: "hyperliquid_limit_order", args: { coin: "BTC", side: "buy", notionalUsd: "3000" } });
-    expect(tryFastPathHyperliquid("sell $2,500 of ETH on hyperliquid @ 6,600"))
-      .toEqual({ name: "hyperliquid_limit_order", args: { coin: "ETH", side: "sell", notionalUsd: "2500", price: "6600" } });
-  });
-
-  it("ignores messages without the hyperliquid keyword (GMX keeps those)", () => {
-    expect(tryFastPathHyperliquid("close my BTC long")).toBeNull();
-    expect(tryFastPathHyperliquid("show my positions")).toBeNull();
-    expect(tryFastPathHyperliquid("deposit 500 usdc to gmx")).toBeNull();
   });
 });
 

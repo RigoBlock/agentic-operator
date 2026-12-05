@@ -191,4 +191,27 @@ settings.post("/exec-mode", async (c) => {
   }
 });
 
+settings.post("/inference-budget", async (c) => {
+  try {
+    const body = await c.req.json<SettingsBody & { limitUsd?: number | null }>();
+    const ctx = await verifyOperatorAndBuildContext(c, body);
+    const key = `inference-daily-limit:${ctx.operatorAddress!.toLowerCase()}`;
+    if (body.limitUsd === null) {
+      await c.env.KV.delete(key);
+      return c.json({ ok: true, limitUsd: null });
+    }
+    if (body.limitUsd === undefined || !Number.isFinite(body.limitUsd) || body.limitUsd < 0 || body.limitUsd > 10_000) {
+      return c.json({ error: "limitUsd must be between 0 and 10000, or null to disable the limit" }, 400);
+    }
+    await c.env.KV.put(key, JSON.stringify(body.limitUsd));
+    return c.json({ ok: true, limitUsd: body.limitUsd });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return c.json({ error: err.message }, err.status as 401 | 403);
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return c.json({ error: sanitizeError(msg) }, 400);
+  }
+});
+
 export { settings };

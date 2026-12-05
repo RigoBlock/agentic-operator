@@ -403,6 +403,12 @@ delegation.get("/status", async (c) => {
     }
   }
 
+  const delegatedChains = new Set<number>(walletInfo?.delegatedChains || []);
+  if (onChainStatus && onChainStatus.delegatedSelectors.length > 0) delegatedChains.add(chainId);
+  for (const [id, status] of Object.entries(allChainsStatus || {})) {
+    if (status.delegatedCount > 0) delegatedChains.add(Number(id));
+  }
+
   // HyperEVM coherence: sponsored gas is enabled but the sma-b sponsored account
   // is not set up yet. The UI surfaces a one-time 'Update' action; transactions
   // would otherwise fail at prepare time with an actionable error.
@@ -426,7 +432,7 @@ delegation.get("/status", async (c) => {
       ? (onChainStatus ? onChainStatus.delegatedSelectors.length > 0 : false)
       : undefined,
     isActiveInKV: chainId ? activeChains.includes(chainId) : undefined,
-    delegatedChains: walletInfo?.delegatedChains || [],
+    delegatedChains: [...delegatedChains].sort((a, b) => a - b),
     onChainStatus,
     chainDelegation: chainDelegation
       ? {

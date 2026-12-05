@@ -112,6 +112,46 @@ function getAiRequestParams() {
   };
 }
 
+const INFERENCE_LIMIT_KEY = 'rigoblock_inference_daily_limit';
+
+function getInferenceDailyLimit() {
+  const stored = localStorage.getItem(INFERENCE_LIMIT_KEY);
+  if (stored === null || stored === '') return 10;
+  const value = Number(stored);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+async function onInferenceLimitChange() {
+  const input = document.getElementById('inference-daily-limit');
+  const previous = getInferenceDailyLimit();
+  const limitUsd = Number(input.value);
+  if (input.value.trim() === '' || !Number.isFinite(limitUsd) || limitUsd < 0 || limitUsd > 10000) {
+    appendMessage('system', 'Inference limit must be between 0 and 10000 USDC.');
+    input.value = previous ?? '';
+    return;
+  }
+  const res = await fetch('/api/settings/inference-budget', {
+    method: 'POST',
+    headers: apiHeaders(),
+    body: JSON.stringify({
+      limitUsd,
+      vaultAddress: vaultInput.value.trim(),
+      chainId: currentChainId,
+      operatorAddress: connectedAddress,
+      authSignature, authTimestamp,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    appendMessage('system', `Failed to set inference limit: ${err.error || res.status}`);
+    input.value = previous ?? '';
+    return;
+  }
+  if (limitUsd === null) localStorage.removeItem(INFERENCE_LIMIT_KEY);
+  else localStorage.setItem(INFERENCE_LIMIT_KEY, String(limitUsd));
+  appendMessage('system', limitUsd === null ? 'Rolling 24-hour inference limit removed.' : `Rolling 24-hour inference limit set to $${limitUsd}.`);
+}
+
 /* ================================================================
    Trading Settings (slippage, swap shield)
    ================================================================ */
@@ -585,6 +625,7 @@ function restoreTradeSettings() {
   // value this wallet saved so the panel reflects the persisted default)
   document.getElementById('sync-tolerance').value =
     localStorage.getItem(syncToleranceKey()) ?? String(DEFAULT_SYNC_TOLERANCE_PCT);
+  document.getElementById('inference-daily-limit').value = getInferenceDailyLimit();
 }
 
 function toggleTestnet() {
@@ -627,4 +668,5 @@ export {
   toggleTestnet, applyTestnetState, updateChainDisplay,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams,
+  getInferenceDailyLimit, onInferenceLimitChange,
 };

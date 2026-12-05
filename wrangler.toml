@@ -1,7 +1,8 @@
 name = "agentic-operator"
 main = "src/index.ts"
-compatibility_date = "2024-11-01"
+compatibility_date = "2026-12-04"
 compatibility_flags = ["nodejs_compat"]
+minify = true
 
 # Match the dashboard settings (the *.workers.dev subdomain and preview URLs
 # are enabled in the Cloudflare Dashboard).
@@ -37,7 +38,23 @@ id = "2c0f24cd5916471ab4e2cd8d3fd1b1b7"
 name = "PENDING_OPERATIONS"
 class_name = "PendingOperation"
 
+[[durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"
+
 [exports.PendingOperation]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.RigoblockAgent]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.InferenceBudget]
 type = "durable-object"
 storage = "sqlite"
 
@@ -48,6 +65,8 @@ storage = "sqlite"
 # ALCHEMY_API_KEY       — Alchemy RPC key
 # ALCHEMY_GAS_POLICY_ID — (Optional) Alchemy Gas Manager policy ID for sponsored agent gas
 # TELEGRAM_BOT_TOKEN    — (Optional) Telegram Bot API token from @BotFather
+# TELEGRAM_BOT_USERNAME — (Optional) Bot username without @, used by Think Messengers
+# TELEGRAM_WEBHOOK_SECRET — (Recommended) Secret used to verify Telegram webhooks
 # CDP_API_KEY_ID        — Coinbase Developer Platform API key ID
 # CDP_API_KEY_SECRET    — Coinbase Developer Platform API key secret
 # CDP_WALLET_SECRET     — Coinbase Developer Platform wallet secret (agent wallet signing)
@@ -83,6 +102,7 @@ zone_name = "rigoblock.com"
 pattern = "trader.rigoblock.com"
 zone_name = "rigoblock.com"
 custom_domain = true
+previews_enabled = true
 
 # ── CPU time limit ─────────────────────────────────────────────────────
 # DeepSeek reasoning takes 15-20s of active CPU, plus Llama tool pass.
@@ -97,3 +117,28 @@ cpu_ms = 120000
 # based on each strategy's configured interval (min 5 min, default 480 min).
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Previews belong to the existing agentic-operator Worker. Each Preview gets
+# isolated Durable Object storage automatically; cron and production routes are
+# deliberately not configurable here.
+[previews.vars]
+PUBLIC_ORIGIN = "https://staging.trader.rigoblock.com"
+
+[previews.ai]
+binding = "AI"
+
+[[previews.kv_namespaces]]
+binding = "KV"
+id = "1de3d588f6c5465290886ba358bc6215"
+
+[[previews.durable_objects.bindings]]
+name = "PENDING_OPERATIONS"
+class_name = "PendingOperation"
+
+[[previews.durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[previews.durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"

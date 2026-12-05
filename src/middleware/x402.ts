@@ -60,6 +60,7 @@ import type { Env, AppVariables } from "../types.js";
 // Auth (sessions, signature redemption) is handled by middleware/operatorAuth.ts.
 // This middleware is payment-only by design.
 import { isDevEscapeHatchEnabled } from "../services/devMode.js";
+import { DEFAULT_PUBLIC_ORIGIN, getPublicOrigin, publicUrl } from "../services/publicOrigin.js";
 
 // ── Payment configuration ─────────────────────────────────────────────
 
@@ -90,6 +91,10 @@ const PUBLIC_API_PREFIXES: ReadonlyArray<{ method: string; prefix: string }> = [
   { method: "GET", prefix: "/api/telegram/" },
   { method: "POST", prefix: "/api/settings/" },
   { method: "GET", prefix: "/api/settings/" },
+  { method: "GET", prefix: "/api/conversations" },
+  { method: "POST", prefix: "/api/conversations" },
+  { method: "PATCH", prefix: "/api/conversations/" },
+  { method: "DELETE", prefix: "/api/conversations/" },
   // Billing: operator-scoped deposit status / payment signing / withdrawals.
   // Authenticated via operatorAuth middleware — NEVER a payment exemption.
   { method: "POST", prefix: "/api/billing/" },
@@ -118,10 +123,10 @@ function getProtectedMethodsForPath(path: string): string[] {
 // read from the tool definitions at module load — x402Price is the ONLY price
 // source. Do not re-declare a different amount here or in settlement code.
 
-function buildProtectedRoutes(): RoutesConfig {
+function buildProtectedRoutes(origin = DEFAULT_PUBLIC_ORIGIN): RoutesConfig {
   return {
   "POST /api/chat": {
-    resource: "https://trader.rigoblock.com/api/chat",
+    resource: publicUrl("/api/chat", origin),
     accepts: [
       {
         scheme: "upto",
@@ -139,7 +144,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "bridge", "lp", "staking", "perps", "hyperliquid"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     // Bazaar discovery extension: declared with the official SDK helper so
     // inputSchema is a real JSON Schema rather than a description map. The
     // bazaarResourceServerExtension enriches the HTTP method at request time.
@@ -228,7 +233,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "GET /api/quote": {
-    resource: "https://trader.rigoblock.com/api/quote",
+    resource: publicUrl("/api/quote", origin),
     accepts: [
       {
         scheme: "exact",
@@ -243,7 +248,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         input: {
@@ -321,7 +326,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "POST /api/quote/uniswap": {
-    resource: "https://trader.rigoblock.com/api/quote/uniswap",
+    resource: publicUrl("/api/quote/uniswap", origin),
     accepts: [
       {
         scheme: "exact",
@@ -336,7 +341,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         bodyType: "json",
@@ -413,7 +418,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "GET /api/quote/0x": {
-    resource: "https://trader.rigoblock.com/api/quote/0x",
+    resource: publicUrl("/api/quote/0x", origin),
     accepts: [
       {
         scheme: "exact",
@@ -428,7 +433,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         input: {
@@ -494,7 +499,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "POST /api/oracle/refresh": {
-    resource: "https://trader.rigoblock.com/api/oracle/refresh",
+    resource: publicUrl("/api/oracle/refresh", origin),
     accepts: [
       {
         scheme: "exact",
@@ -510,7 +515,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         bodyType: "json",
@@ -578,7 +583,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "POST /api/delegation/execute": {
-    resource: "https://trader.rigoblock.com/api/delegation/execute",
+    resource: publicUrl("/api/delegation/execute", origin),
     accepts: [
       {
         scheme: "exact",
@@ -591,7 +596,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "delegation", "execution"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         bodyType: "json",
@@ -628,7 +633,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "GET /api/tools": {
-    resource: "https://trader.rigoblock.com/api/tools",
+    resource: publicUrl("/api/tools", origin),
     accepts: [
       {
         scheme: "exact",
@@ -643,7 +648,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         input: {},
@@ -678,7 +683,7 @@ function buildProtectedRoutes(): RoutesConfig {
     },
   },
   "POST /api/tools": {
-    resource: "https://trader.rigoblock.com/api/tools",
+    resource: publicUrl("/api/tools", origin),
     accepts: [
       {
         scheme: "exact",
@@ -695,7 +700,7 @@ function buildProtectedRoutes(): RoutesConfig {
     mimeType: "application/json",
     serviceName: "Rigoblock",
     tags: ["defi", "trading", "rigoblock", "vault", "swap", "uniswap", "0x", "bridge", "lp", "staking"],
-    iconUrl: "https://trader.rigoblock.com/favicon.png",
+    iconUrl: publicUrl("/favicon.png", origin),
     extensions: {
       ...declareDiscoveryExtension({
         bodyType: "json",
@@ -779,12 +784,16 @@ function buildProtectedRoutes(): RoutesConfig {
   };
 }
 
-let protectedRoutesCache: RoutesConfig | undefined;
+const protectedRoutesCache = new Map<string, RoutesConfig>();
 
 /** Derived from the tool definitions — the single pricing registry. */
-export function getProtectedRoutes(): RoutesConfig {
-  if (!protectedRoutesCache) protectedRoutesCache = buildProtectedRoutes();
-  return protectedRoutesCache;
+export function getProtectedRoutes(origin = DEFAULT_PUBLIC_ORIGIN): RoutesConfig {
+  let routes = protectedRoutesCache.get(origin);
+  if (!routes) {
+    routes = buildProtectedRoutes(origin);
+    protectedRoutesCache.set(origin, routes);
+  }
+  return routes;
 }
 
 // ── Build x402 v2 server (lazy-initialized) ───────────────────────────
@@ -811,7 +820,7 @@ function buildHttpServer(env: Env): x402HTTPResourceServer {
     .register(BASE_NETWORK, new UptoEvmScheme())
     .registerExtension(bazaarResourceServerExtension);
 
-  const server = new x402HTTPResourceServer(resourceServer, getProtectedRoutes());
+  const server = new x402HTTPResourceServer(resourceServer, getProtectedRoutes(getPublicOrigin(env)));
   return server;
 }
 
@@ -842,7 +851,7 @@ export async function verifyInternalX402Payment(
   paymentSignature: string,
 ): Promise<VerifiedInternalPayment> {
   const server = await getHttpServer(env);
-  const requestUrl = new URL(pathname, "https://trader.rigoblock.com");
+  const requestUrl = new URL(pathname, getPublicOrigin());
   const routePath = requestUrl.pathname;
   const queryParams = Object.fromEntries(requestUrl.searchParams.entries());
   const adapter: HTTPAdapter = {
@@ -914,7 +923,7 @@ export async function getRoutePaymentRequirements(
   extensions: Record<string, unknown>;
 }> {
   const server = (await getHttpServer(env)) as any;
-  const requestUrl = new URL(pathname, "https://trader.rigoblock.com");
+  const requestUrl = new URL(pathname, getPublicOrigin());
   const routePath = requestUrl.pathname;
   const queryParams = Object.fromEntries(requestUrl.searchParams.entries());
   const routeMatch = server.getRouteConfig(routePath, method);
@@ -1175,7 +1184,12 @@ export function createX402Middleware(): MiddlewareHandler<{ Bindings: Env; Varia
     // payment-verified → flag context so routes skip their own auth, then run handler
     const { paymentPayload, paymentRequirements, declaredExtensions } = result;
     c.set("x402Paid", true);
+    c.set("x402Payment", { ...result, context });
     await next();
+
+    if ((c.res.headers.get("content-type") || "").includes("text/event-stream")) {
+      return;
+    }
 
     // Only settle if the route handler succeeded (2xx).
     // Don't charge agents for our errors (5xx) or their malformed requests (4xx).

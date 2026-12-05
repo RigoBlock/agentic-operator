@@ -61,7 +61,7 @@ async function deriveWebhookSecret(secret: string): Promise<string> {
 }
 
 async function main() {
-  const webhookUrl = `${WORKER_URL}/api/telegram/webhook`;
+  const webhookUrl = `${WORKER_URL}/messengers/telegram/webhook`;
 
   console.log(`\nRegistering Telegram webhook`);
   console.log(`  Bot token: ${TOKEN!.slice(0, 10)}...`);

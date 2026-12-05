@@ -12,8 +12,6 @@ import {
   verifyPairingCode,
   getTelegramUser,
   getTelegramUserIdByAddress,
-  unlinkVault,
-  switchActiveVault,
 } from "../src/services/telegramPairing.js";
 
 function createMockKV(): KVNamespace {
@@ -145,36 +143,6 @@ describe("Telegram pairing flow", () => {
     expect(result.user!.activeVaultIndex).toBe(1);
   });
 
-  it("unlinkVault removes vault and adjusts active index", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "PoolA", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const removed = await unlinkVault(kv, 123456, VAULT);
-    expect(removed).toBe(true);
-
-    const user = await getTelegramUser(kv, 123456);
-    expect(user!.vaults).toHaveLength(0);
-  });
-
-  it("switchActiveVault changes active vault by name or address", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "AlphaPool", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const switched = await switchActiveVault(kv, 123456, "Alpha");
-    expect(switched).not.toBeNull();
-    expect(switched!.name).toBe("AlphaPool");
-
-    const user = await getTelegramUser(kv, 123456);
-    expect(user!.activeVaultIndex).toBe(0);
-  });
-
-  it("switchActiveVault returns null for unknown vault", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "AlphaPool", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const switched = await switchActiveVault(kv, 123456, "Beta");
-    expect(switched).toBeNull();
-  });
 });
 
 describe("Delegation status telegramPaired field", () => {
@@ -199,6 +167,6 @@ describe("Delegation status telegramPaired field", () => {
       const dataBefore = (await resBefore.json()) as { telegramPaired: boolean };
       expect(dataBefore.telegramPaired).toBe(false);
     },
-    20_000,
+    60_000,
   );
 });

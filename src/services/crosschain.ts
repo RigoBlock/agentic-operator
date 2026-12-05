@@ -75,6 +75,7 @@ import { convertTokenAmountViaOracle } from "./oraclePrice.js";
 import { getRevertDataFromError } from "./errorDecoder.js";
 import { getDelegationConfig, getActiveChains } from "./delegation.js";
 import { mapWithConcurrency, mapWithConcurrencySettled } from "./concurrency.js";
+import { getPublicOrigin } from "./publicOrigin.js";
 import type { DelegationConfig } from "../types.js";
 
 // ── Constants
@@ -1177,9 +1178,6 @@ export function buildDepositV3Calldata(params: {
 /** FundsDeposited event topic hash (V3 SpokePool) */
 const FUNDS_DEPOSITED_TOPIC = "0x32ed1a409ef04c7b0227189c3a103dc5ac10e775a15b785dcc510201f7c25ad3";
 
-/** Alchemy Origin header required for API calls */
-const ALCHEMY_ORIGIN = "https://trader.rigoblock.com";
-
 /** Log entry from callTracer withLog */
 interface TraceLog {
   address: string;
@@ -1234,7 +1232,7 @@ export async function simulateDepositV3ForMessage(params: {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Origin": ALCHEMY_ORIGIN,
+      "Origin": getPublicOrigin(),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",

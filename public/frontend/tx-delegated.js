@@ -7,7 +7,7 @@ import {
   authSignature, authTimestamp,
   currentChainId, vaultInput, chatEl,
   CHAIN_NAMES, escapeHtml, apiHeaders,
-  conversationHistory, persistChat, captureSessionToken,
+  captureSessionToken,
 } from "./state.js";
 
 import { appendMessage } from "./chat-ui.js";
@@ -17,20 +17,8 @@ import { fetchWithPayment } from "./x402.js";
 
 import { showTxReceiptCard, showManualTxCard, pollPendingTx, formatTxMetrics } from "./tx-receipt.js";
 
-const PENDING_MESSAGE_PATTERN = /🔔 .*ready\.|Tap ✅ Execute|Trade ready|Transaction ready|prepared.*awaiting confirmation|awaiting confirmation/i;
-
 function recordExecutionReply(reply) {
-  const content = reply || "Transaction execution completed.";
-  for (let i = conversationHistory.length - 1; i >= 0; i--) {
-    const message = conversationHistory[i];
-    if (message.role === "assistant" && PENDING_MESSAGE_PATTERN.test(message.content)) {
-      conversationHistory[i] = { ...message, content };
-      persistChat();
-      return;
-    }
-  }
-  conversationHistory.push({ role: "assistant", content });
-  persistChat();
+  appendMessage('assistant', reply || 'Transaction execution completed.');
 }
 
 async function executeStoredOperation(operationId, chainId) {

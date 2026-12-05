@@ -16,8 +16,7 @@
 
 import type { Address } from "viem";
 import { getEnv } from "./envContext.js";
-
-const ALCHEMY_WALLET_API_ORIGIN = "https://trader.rigoblock.com";
+import { getPublicOrigin } from "./publicOrigin.js";
 
 /**
  * Derive the deterministic sma-b smart-account address for the agent EOA.
@@ -46,7 +45,7 @@ export async function getScaAddress(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Origin: ALCHEMY_WALLET_API_ORIGIN,
+      Origin: getPublicOrigin(),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
