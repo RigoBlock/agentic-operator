@@ -6,7 +6,7 @@
  *      → generates a 6-char code, stores in KV with 5 min TTL
  *   2. Telegram: user sends `/pair ABC123` to the bot
  *      → verifies code, links telegramUserId → operatorAddress + vault
- *   3. Subsequent Telegram messages are routed to processChat() using stored context
+ *   3. Subsequent Telegram messages use this context through Think Messengers
  *
  * KV keys:
  *   `tg-pair:{code}`           → TelegramPairingCode (5 min TTL)

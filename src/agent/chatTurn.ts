@@ -22,16 +22,19 @@ export async function runThinkChat(
   messages: ChatMessage[],
   context: RequestContext,
   conversationId?: string,
+  externalPayment = false,
+  confirmExecution?: boolean,
 ): Promise<ChatResponse> {
   const agent = getConversationAgent(env, conversationId);
-  await agent.configureTurn({
+  const source = conversationId ? messages.slice(-1) : messages;
+  const input = source.map(toUiMessage).filter((message): message is UIMessage => message !== null);
+  return agent.runConfiguredTurn(input, {
     context,
     aiApiKey: context.aiApiKey,
     aiModel: context.aiModel,
     aiBaseUrl: context.aiBaseUrl,
+    internalPayment: !!context.operatorVerified && !context.aiApiKey && !externalPayment,
+    externalPayment,
+    confirmExecution,
   });
-  const source = conversationId ? messages.slice(-1) : messages;
-  const input = source.map(toUiMessage).filter((message): message is UIMessage => message !== null);
-  await agent.saveMessages(input);
-  return agent.getBrowserResponse();
 }

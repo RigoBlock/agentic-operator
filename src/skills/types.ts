@@ -12,7 +12,7 @@
  *   - Its cron executor (what happens on each tick)
  */
 
-import type { Env, RequestContext, UnsignedTransaction, TransactionDraft, ChatMessage } from "../types.js";
+import type { Env, RequestContext, TransactionDraft } from "../types.js";
 
 /** Minimal tool definition for the LLM (matches OpenAI function calling schema). */
 export interface SkillToolDefinition {
@@ -32,19 +32,6 @@ export interface SkillToolResult {
   chainSwitch?: number;
   suggestions?: string[];
 }
-
-/** processChat signature used by cron executors to build swap calldata. */
-export type ProcessChatFn = (
-  env: Env,
-  messages: ChatMessage[],
-  ctx: RequestContext,
-) => Promise<{
-  reply?: string;
-  transaction?: UnsignedTransaction;
-  transactions?: UnsignedTransaction[];
-  toolCalls?: Array<{ name: string; arguments: Record<string, unknown>; result?: string; error?: boolean }>;
-  chainSwitch?: number;
-}>;
 
 export interface StrategySkill {
   /** Unique skill identifier (used in logs, KV prefix). */
@@ -71,5 +58,5 @@ export interface StrategySkill {
   ): Promise<SkillToolResult | null>;
 
   /** Run due executions on cron tick. */
-  runDue(env: Env, processChat: ProcessChatFn): Promise<void>;
+  runDue(env: Env): Promise<void>;
 }

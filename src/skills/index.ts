@@ -6,7 +6,7 @@
  */
 
 import type { Env, RequestContext } from "../types.js";
-import type { StrategySkill, SkillToolDefinition, SkillToolResult, ProcessChatFn } from "./types.js";
+import type { StrategySkill, SkillToolDefinition, SkillToolResult } from "./types.js";
 import { twapSkill } from "./twap.js";
 import { navSyncSkill } from "./navsync.js";
 
@@ -50,10 +50,10 @@ export async function handleSkillToolCall(
 }
 
 /** Run all skills' cron executors. Called from the scheduled() handler. */
-export async function runAllSkills(env: Env, processChat: ProcessChatFn): Promise<void> {
+export async function runAllSkills(env: Env): Promise<void> {
   for (const skill of skills) {
     try {
-      await skill.runDue(env, processChat);
+      await skill.runDue(env);
     } catch (err) {
       console.error(`[Skills] ${skill.name} cron failed:`, err);
     }

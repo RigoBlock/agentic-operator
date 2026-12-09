@@ -7,11 +7,14 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 const appendMessage = vi.hoisted(() => vi.fn());
+const handleChatResponse = vi.hoisted(() => vi.fn());
 const useAgent = vi.hoisted(() => vi.fn());
 const useAgentChat = vi.hoisted(() => vi.fn());
 
 vi.mock("agents/react", () => ({ useAgent }));
 vi.mock("@cloudflare/think/react", () => ({ useAgentChat }));
+vi.mock("../src/frontend/conversations-ui.jsx", () => ({ ConversationSidebar: () => null }));
+vi.mock("/frontend/conversations.js", () => ({ createConversation: vi.fn() }));
 vi.mock("/frontend/state.js", () => ({
   chatEl: document.getElementById("chat"),
   commandHistory: [],
@@ -36,13 +39,14 @@ vi.mock("/frontend/settings.js", () => ({
 }));
 vi.mock("/frontend/wallet.js", () => ({ openWalletPicker: vi.fn() }));
 vi.mock("/frontend/session.js", () => ({ ensureOperatorSession: vi.fn(async () => {}) }));
-vi.mock("/frontend/chat-transactions.js", () => ({ handleChatResponse: vi.fn() }));
+vi.mock("/frontend/chat-transactions.js", () => ({ handleChatResponse }));
 
 describe("Think empty conversation state", () => {
-  it("hides the input until a conversation is selected and never appends repeated warnings", async () => {
+  it("keeps the composer available for prompt-first creation without repeated warnings", async () => {
     document.documentElement.innerHTML = readFileSync(join(__dirname, "../public/index.html"), "utf8");
     window.updateOnboardingVisibility = vi.fn();
-    useAgent.mockReturnValue({ connectionError: null, call: vi.fn(), close: vi.fn() });
+    const call = vi.fn(async () => ({ reply: "ok" }));
+    useAgent.mockReturnValue({ connectionError: null, call, close: vi.fn() });
     useAgentChat.mockReturnValue({
       messages: [{ id: "history-1", role: "user", parts: [{ type: "text", text: "persisted message" }] }],
       isStreaming: false,
@@ -55,12 +59,12 @@ describe("Think empty conversation state", () => {
       await import("../src/frontend/think-chat.jsx");
     });
     const inputArea = document.getElementById("input-area");
-    expect(inputArea.style.display).toBe("none");
+    expect(inputArea.style.display).not.toBe("none");
 
     window.dispatchEvent(new Event("rigoblock:send"));
     window.dispatchEvent(new Event("rigoblock:send"));
     expect(appendMessage).not.toHaveBeenCalled();
-    expect(inputArea.style.display).toBe("none");
+    expect(inputArea.style.display).not.toBe("none");
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent("rigoblock:conversation", { detail: "chat-1" }));
@@ -68,5 +72,15 @@ describe("Think empty conversation state", () => {
     expect(inputArea.style.display).not.toBe("none");
     expect(useAgentChat.mock.calls[0][0].getInitialMessages).toBeUndefined();
     expect(appendMessage).toHaveBeenCalledWith("user", "persisted message");
+
+    await act(async () => {
+      await useAgentChat.mock.calls[0][0].onTurnEnd({
+        outcome: "completed",
+        replay: false,
+        requestId: "turn-1",
+      });
+    });
+    expect(call).toHaveBeenCalledWith("getBrowserResponse", ["turn-1"]);
+    expect(handleChatResponse).toHaveBeenCalledWith({ reply: "ok" });
   });
 });

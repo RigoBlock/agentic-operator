@@ -54,8 +54,8 @@ export interface Env {
   /** Atomic rolling 24-hour inference budget per operator. */
   INFERENCE_BUDGET?: DurableObjectNamespace;
 
-  // Cloudflare AI binding (configured in wrangler.toml [ai]) — runs catalog models
-  // (default: moonshotai/kimi-k3.1-pro-highspeed) directly through Cloudflare AI.
+  // Cloudflare AI binding (configured in wrangler.toml [ai]) — runs Workers AI
+  // and AI Gateway catalog models through agents/models/ai-sdk.
   AI?: Ai;
 
   /** Canonical application origin used for discovery links and provider Origin headers. */
@@ -103,7 +103,7 @@ export interface Env {
 
   /**
    * Optional request-scoped cache for pre-swap NAV reads.
-   * Routes create a fresh Map per request and pass it through processChat /
+   * Routes create a fresh Map per request and pass it through Think tool execution /
    * runTransactionFlow so the pre-NAV `updateUnitaryValue` read can be reused
    * across the calldata-build check and the broadcast check in a single
    * delegated+confirmed transaction.

@@ -115,8 +115,9 @@ and Preview cannot consume updates concurrently with the same bot; use a separat
 Think Messengers owns normal Telegram webhook handling, per-thread conversations,
 streaming, and delivery. Only `/start CODE` and `/pair CODE` are intercepted for
 deterministic vault pairing. The webhook transport is public, but Telegram chat and
-execution confirmations are not payment-exempt. `services/telegramBilling.ts` signs from
-the paired operator's prefunded billing wallet, verifies before work, and settles afterward.
+execution confirmations are not payment-exempt. Think preflights the paired operator's
+prefunded billing wallet, then signs, verifies, and settles actual usage through the same
+x402 resource server after the turn.
 Missing funds or verification failure blocks the request. Stored-operation confirmation
 remains the final execution boundary. Telegram pairings created before auth v3 are rejected
 and must be re-established, so the session upgrade cannot leave a previously linked attacker connected.

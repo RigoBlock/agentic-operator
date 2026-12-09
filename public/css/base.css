@@ -53,24 +53,32 @@ button { cursor: pointer; }
 .btn-icon:hover { background: var(--color-kumo-fill-hover); color: var(--text); }
 .btn-icon.danger:hover { color: var(--error); background: var(--color-kumo-danger-tint); }
 .addr { color: var(--muted); font: 12px var(--font-mono); }
-.chain-badge, .vault-info-badge {
+.chain-badge {
   display: inline-flex; align-items: center; min-height: 26px; padding: 3px 8px;
   border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
   background: var(--color-kumo-fill); font-size: 11px; white-space: nowrap;
 }
-.vault-info-badge:empty { display: none; }
-.vault-info-badge.error { color: var(--error); }
-.conversation-toolbar {
-  display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  padding: 8px 24px; border-bottom: 1px solid var(--border); background: var(--surface);
+.workspace { display: flex; flex: 1; min-height: 0; }
+.conversation-sidebar {
+  width: 250px; flex: 0 0 250px; padding: 12px 8px; overflow-y: auto;
+  border-right: 1px solid var(--border); background: var(--surface);
 }
-.conversation-picker { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.toolbar-label { color: var(--muted); font-size: 12px; }
-#conversation-select {
-  width: 220px; max-width: 45vw; padding: 6px 28px 6px 9px;
-  border: 1px solid var(--border); border-radius: 7px;
-  background: var(--bg); color: var(--text); font-size: 12px;
+.new-chat-button { width: 100%; margin-bottom: 12px; }
+.conversation-list { display: flex; flex-direction: column; gap: 3px; }
+.conversation-row {
+  display: flex; align-items: center; gap: 2px; min-width: 0;
+  border-radius: 7px; color: var(--muted);
 }
+.conversation-row:hover, .conversation-row.active { background: var(--color-kumo-fill-hover); color: var(--text); }
+.conversation-row.active { box-shadow: inset 2px 0 var(--accent); }
+.conversation-title {
+  flex: 1; min-width: 0; padding: 8px 4px 8px 9px; overflow: hidden;
+  border: 0; background: transparent; color: inherit; text-align: left;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.conversation-row > div:last-child { flex-shrink: 0; }
+.conversation-empty, .conversation-error { padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.conversation-error { color: var(--error); }
 .app-shell {
   width: 100%; max-width: 1120px; margin: 0 auto; flex: 1; min-height: 0;
   display: flex; flex-direction: column;
@@ -144,9 +152,7 @@ button { cursor: pointer; }
 @media (max-width: 800px) {
   .app-header { padding: 10px 14px; }
   .brand-block p, #agent-status, .addr { display: none; }
-  .conversation-toolbar { padding: 8px 14px; }
-  .toolbar-label { display: none; }
-  #conversation-select { width: 160px; }
+  .conversation-sidebar { width: 210px; flex-basis: 210px; }
   .trading-params-grid { grid-template-columns: repeat(2, minmax(90px, 1fr)); }
 }
 @media (max-width: 520px) {
@@ -155,7 +161,7 @@ button { cursor: pointer; }
   .header-actions { gap: 4px; }
   .chain-badge { display: none; }
   .btn-sm { padding: 6px 9px; font-size: 12px; }
-  .conversation-toolbar { gap: 6px; }
-  #conversation-select { max-width: 42vw; }
+  .conversation-sidebar { width: 152px; flex-basis: 152px; padding: 8px 5px; }
+  .conversation-title { font-size: 12px; }
   .empty-state { padding: 24px 18px; }
 }

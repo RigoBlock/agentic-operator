@@ -12,8 +12,7 @@
  * The minted session is an AUTH credential — it is never an x402 exemption.
  * Every protected route requires x402 payment regardless of auth state
  * (the first-party UI pays via public/frontend/x402.js like any caller).
- * Telegram bot traffic never passes through either middleware: it calls
- * processChat in-worker and uses public /api/telegram/* routes.
+ * Telegram bot traffic uses Think Messengers and public /api/telegram/* routes.
  *
  * Without KV (dev/test), signature verification remains but is replayable
  * and no session is minted.

@@ -76,7 +76,7 @@ export async function recordConversationTitle(
   if (!operatorAddress || !conversationId || !title.trim()) return;
   const records = await loadIndex(env, operatorAddress.toLowerCase());
   const index = records.findIndex((record) => record.id === conversationId);
-  if (index < 0 || records[index].title !== "Trading chat") return;
+  if (index < 0 || !["Trading chat", "New chat"].includes(records[index].title)) return;
   records[index] = {
     ...records[index],
     title: title.trim().slice(0, 60),
@@ -100,7 +100,7 @@ export async function recordConversationTurn(
   records[index] = {
     ...records[index],
     updatedAt: Date.now(),
-    title: records[index].title === "Trading chat" && title ? title.slice(0, 60) : records[index].title,
+    title: ["Trading chat", "New chat"].includes(records[index].title) && title ? title.slice(0, 60) : records[index].title,
     preview: preview.slice(0, 160),
   };
   await saveIndex(env, operator, records);
@@ -141,6 +141,7 @@ conversations.post("/", async (c) => {
       return c.json(candidate, 200);
     }
   }
+  await getConversationAgent(c.env, record.id).setOperator(operator);
   records.push(record);
   await saveIndex(c.env, operator, records);
   return c.json(record, 201);

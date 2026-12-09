@@ -22,7 +22,6 @@
       </div>
     </div>
     <div class="header-actions">
-      <span id="vault-status" class="vault-info-badge"></span>
       <span id="chain-display" class="chain-badge">Ethereum</span>
       <span id="agent-status"></span>
       <span id="wallet-addr" class="addr"></span>
@@ -35,18 +34,8 @@
       </button>
     </div>
   </header>
-  <div class="conversation-toolbar">
-    <div class="conversation-picker">
-      <span class="toolbar-label">Conversation</span>
-      <select id="conversation-select" title="Conversation" aria-label="Conversation"><option value="">No conversations</option></select>
-    </div>
-    <div class="conversation-actions">
-      <button id="new-chat-btn" class="btn-sm" type="button" title="Start a new conversation"><span aria-hidden="true">＋</span> New chat</button>
-      <button id="delete-chat-btn" class="btn-icon danger" type="button" title="Delete current conversation" aria-label="Delete current conversation">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v7m4-7v7"/></svg>
-      </button>
-    </div>
-  </div>
+  <div class="workspace">
+    <aside id="conversation-sidebar" class="conversation-sidebar" aria-label="Conversation history"></aside>
 
   <!-- Settings modal (vault, network, AI, delegation) -->
   <div id="settings-modal" class="modal-overlay" onclick="if(event.target===this)closeModal('settings-modal')">
@@ -309,6 +298,7 @@
       </button>
     </div>
   </main>
+  </div>
 
   <script type="module" src="/frontend/main.js"></script>
   <script type="module" src="/frontend/webmcp.js"></script>

@@ -7,6 +7,7 @@ const agent = vi.hoisted(() => ({
   clearMessages: vi.fn(async () => undefined),
   getMessages: vi.fn(async (): Promise<any[]> => []),
   getRecentHistory: vi.fn(async (): Promise<{ messages: any[] }> => ({ messages: [] })),
+  setOperator: vi.fn(async () => undefined),
 }));
 
 vi.mock("../src/agent/chatTurn.js", () => ({

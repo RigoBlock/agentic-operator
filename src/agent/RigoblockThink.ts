@@ -1,7 +1,8 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, jsonSchema, tool, type LanguageModel, type ToolSet } from "ai";
-import { Think, type Session, type StepContext, type TurnConfig, type TurnContext } from "@cloudflare/think";
+import { generateText, jsonSchema, tool, type LanguageModel, type ToolSet, type UIMessage } from "ai";
+import { Think, type Session, type TurnConfig, type TurnContext } from "@cloudflare/think";
 import { createCompactFunction } from "agents/sessions";
+import { createAI, type CloudflareLanguageModelId } from "agents/models/ai-sdk";
 import { callable } from "agents";
 import type { ThinkMessengers } from "@cloudflare/think/messengers";
 import telegramMessenger from "@cloudflare/think/messengers/telegram";
@@ -16,19 +17,25 @@ import type {
   UnsignedTransaction,
 } from "../types.js";
 import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK, getToolX402Price } from "../llm/tools.js";
-import {
-  buildSystemPrompt,
-  detectDomains,
-} from "../llm/prompts.js";
+import { buildSystemPrompt, detectDomains } from "../llm/prompts.js";
 import { getSkillSystemPrompt, getSkillTools } from "../skills/index.js";
-import { executeToolCall, guardUnbackedExecutionReply, VAULT_TX_TOOLS } from "../llm/client.js";
+import { executeToolCall, VAULT_TX_TOOLS } from "../llm/client.js";
 import { sanitizeError } from "../config.js";
 import { decodeRevertData, getRevertDataFromError } from "../services/errorDecoder.js";
 import { prepareTransaction } from "../services/transactionPrepare.js";
-import { prepareTelegramPayment, settleTelegramPayment } from "../services/telegramBilling.js";
-import { priceToAmount } from "../services/billing.js";
+import {
+  settleInternalX402Payment,
+  verifyInternalX402Payment,
+  type VerifiedInternalPayment,
+} from "../middleware/x402.js";
+import {
+  BillingError,
+  getBillingBalance,
+  getRouteRequirements,
+  priceToAmount,
+  signBillingPayment,
+} from "../services/billing.js";
 import { getTelegramUser } from "../services/telegramPairing.js";
-import type { VerifiedInternalPayment } from "../middleware/x402.js";
 import { estimateInferenceCost } from "../services/inferenceCost.js";
 import {
   releaseInferenceBudget,
@@ -49,19 +56,30 @@ interface TurnConfiguration {
   aiModel?: string;
   aiBaseUrl?: string;
   internalPayment?: boolean;
+  externalPayment?: boolean;
   confirmExecution?: boolean;
 }
 
-export interface ThinkTurnArtifacts {
+interface TurnArtifacts {
   transactions: UnsignedTransaction[];
   toolCalls: ToolCallResult[];
   chainSwitch?: number;
   suggestions?: string[];
   metadata?: Record<string, unknown>;
   dexProvider?: string;
-  usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number };
-  modelsUsed: string[];
+  modelsUsed: Set<string>;
+}
+
+interface TurnMetadata extends Omit<TurnArtifacts, "modelsUsed"> {
+  requestId: string;
+  context: RequestContext;
+  internalPayment: boolean;
+  externalPayment: boolean;
+  userProvider: boolean;
+  confirmExecution?: boolean;
   finalModel: string;
+  modelsUsed: string[];
+  usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number };
 }
 
 function textFromModelContent(content: unknown): string {
@@ -75,58 +93,49 @@ function textFromModelContent(content: unknown): string {
     .join("");
 }
 
-function toChatMessages(messages: TurnContext["messages"]): ChatMessage[] {
-  return messages.map((message) => ({
-    role: message.role as ChatMessage["role"],
-    content: textFromModelContent(message.content),
-  }));
+function textFromParts(parts: Array<{ type: string }>): string {
+  return parts
+    .filter((part): part is { type: "text"; text: string } => part.type === "text")
+    .map((part) => part.text)
+    .join("")
+    .trim();
 }
 
-export class RigoblockThink extends Think<Env> {
-  private configuration: TurnConfiguration = {
-    context: {
-      vaultAddress: ZERO_VAULT as Address,
-      chainId: 1,
-      isBrowserRequest: false,
-      executionMode: "manual",
-    },
+function turnMetadata(message: UIMessage): TurnMetadata | null {
+  if (!message.metadata || typeof message.metadata !== "object") return null;
+  const metadata = (message.metadata as Record<string, unknown>).rigoblock;
+  return metadata && typeof metadata === "object" && !Array.isArray(metadata)
+    ? metadata as TurnMetadata
+    : null;
+}
+
+function normalizeUsage(usage: unknown): TurnMetadata["usage"] {
+  if (!usage || typeof usage !== "object") return undefined;
+  const value = usage as {
+    inputTokens?: number | { total?: number; cacheRead?: number };
+    outputTokens?: number | { total?: number };
+    cachedInputTokens?: number;
   };
+  return {
+    inputTokens: typeof value.inputTokens === "number" ? value.inputTokens : value.inputTokens?.total ?? 0,
+    cachedInputTokens: value.cachedInputTokens
+      ?? (typeof value.inputTokens === "object" ? value.inputTokens.cacheRead ?? 0 : 0),
+    outputTokens: typeof value.outputTokens === "number" ? value.outputTokens : value.outputTokens?.total ?? 0,
+  };
+}
 
-  private transactions: UnsignedTransaction[] = [];
-  private toolResults: ToolCallResult[] = [];
-  private chainSwitch?: number;
-  private suggestions?: string[];
-  private metadata?: Record<string, unknown>;
-  private dexProvider?: string;
-  private usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
-  private usageReported = false;
-  private modelsUsed = new Set<string>();
-  private internalPayment?: VerifiedInternalPayment;
-  private budgetReserved = false;
-  private inputMessages: ChatMessage[] = [];
-  private browserOperator?: string;
+export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
+  initialState = {};
+  private cloudflareAI?: ReturnType<typeof createAI>;
 
-  override async onStart(props?: { operatorAddress?: string }): Promise<void> {
-    await super.onStart(props);
-    this.browserOperator = props?.operatorAddress;
+  override resolveModel(model = this.getModel()): LanguageModel {
+    if (typeof model !== "string") return model;
+    this.cloudflareAI ??= createAI({ binding: this.getAIBinding() });
+    return this.cloudflareAI(model as CloudflareLanguageModelId);
   }
 
-  async configureTurn(configuration: TurnConfiguration): Promise<void> {
-    this.configuration = { ...configuration, internalPayment: false };
-  }
-
-  private configureWebTurn(configuration: TurnConfiguration): void {
-    if (!this.browserOperator) throw new Error("Authentication required");
-    this.configuration = {
-      ...configuration,
-      context: {
-        ...configuration.context,
-        operatorAddress: this.browserOperator as Address,
-        operatorVerified: true,
-        isBrowserRequest: true,
-      },
-      internalPayment: !configuration.aiApiKey,
-    };
+  async setOperator(operatorAddress: string): Promise<void> {
+    if (this.state.operatorAddress !== operatorAddress) this.setState({ operatorAddress });
   }
 
   getModel(): LanguageModel | string {
@@ -150,10 +159,17 @@ export class RigoblockThink extends Think<Env> {
     };
   }
 
-  private modelForTurn(): LanguageModel {
-    const { aiApiKey, aiModel, aiBaseUrl } = this.configuration;
+  private submittedConfiguration(): TurnConfiguration | undefined {
+    const configuration = this.activeTurnMetadata?.rigoblock;
+    return configuration && typeof configuration === "object" && !Array.isArray(configuration)
+      ? configuration as TurnConfiguration
+      : undefined;
+  }
+
+  private modelForTurn(configuration: TurnConfiguration, modelsUsed?: Set<string>): LanguageModel {
+    const { aiApiKey, aiModel, aiBaseUrl } = configuration;
     const model = aiModel || DEFAULT_MODEL;
-    this.modelsUsed.add(model);
+    modelsUsed?.add(model);
     if (aiApiKey) {
       return createOpenAI({ apiKey: aiApiKey, ...(aiBaseUrl ? { baseURL: aiBaseUrl } : {}) })(model);
     }
@@ -163,18 +179,77 @@ export class RigoblockThink extends Think<Env> {
   configureSession(session: Session): Session {
     return session.onCompaction(createCompactFunction({
       summarize: async (prompt) => {
-        const { text, usage } = await generateText({ model: this.modelForTurn(), prompt });
-        this.recordUsage(usage);
+        const configuration = this.submittedConfiguration() || {
+          context: {
+            vaultAddress: ZERO_VAULT as Address,
+            chainId: 1,
+            isBrowserRequest: false,
+            executionMode: "manual",
+          },
+        };
+        const { text } = await generateText({ model: this.modelForTurn(configuration), prompt });
         return text;
       },
       keepRecentTokens: 20_000,
     })).compactAfter(80_000);
   }
 
-  private async prepareInternalPayment(): Promise<void> {
-    const operatorAddress = this.configuration.context.operatorAddress;
+  private async resolveConfiguration(ctx: TurnContext): Promise<TurnConfiguration> {
+    const messenger = ctx.messenger;
+    if (messenger?.author?.userId) {
+      const telegramUser = await getTelegramUser(this.env.KV, Number(messenger.author.userId));
+      const vault = telegramUser?.vaults[telegramUser.activeVaultIndex];
+      if (!telegramUser || !vault) {
+        throw new Error("Pair a vault from the Rigoblock web app before using Telegram.");
+      }
+      return {
+        context: {
+          vaultAddress: vault.address,
+          chainId: vault.chainId,
+          operatorAddress: vault.operatorAddress || telegramUser.operatorAddress,
+          operatorVerified: true,
+          isBrowserRequest: false,
+          executionMode: "delegated",
+        },
+        internalPayment: true,
+      };
+    }
+
+    const submitted = this.submittedConfiguration();
+    if (submitted) return submitted;
+
+    const configuration = ctx.body as unknown as TurnConfiguration;
+    const operatorAddress = this.state.operatorAddress;
     if (!operatorAddress) throw new Error("Authentication required");
-    this.internalPayment = await prepareTelegramPayment(this.env, operatorAddress, "POST", "/api/chat");
+    return {
+      ...configuration,
+      context: {
+        ...configuration.context,
+        operatorAddress: operatorAddress as Address,
+        operatorVerified: true,
+        isBrowserRequest: true,
+      },
+      internalPayment: !configuration.aiApiKey,
+      externalPayment: false,
+    };
+  }
+
+  private async preflightBilling(configuration: TurnConfiguration, requestId: string): Promise<void> {
+    const { context } = configuration;
+    const operatorAddress = context.operatorAddress;
+    if (configuration.internalPayment && operatorAddress) {
+      const [requirements, balance] = await Promise.all([
+        getRouteRequirements(this.env, "POST", "/api/chat"),
+        getBillingBalance(this.env, operatorAddress),
+      ]);
+      if (balance < requirements.amount) {
+        throw new BillingError(
+          "insufficient_deposit",
+          `Deposit balance (${balance}) is below the required amount (${requirements.amount} micro-USDC)`,
+        );
+      }
+    }
+    if (configuration.aiApiKey || !context.operatorVerified || !operatorAddress) return;
     const limit = await this.env.KV.get<number>(`inference-daily-limit:${operatorAddress.toLowerCase()}`, "json")
       ?? DEFAULT_INFERENCE_DAILY_LIMIT_USD;
     const result = await reserveInferenceBudget(
@@ -183,53 +258,32 @@ export class RigoblockThink extends Think<Env> {
       BigInt(Math.round(limit * 1_000_000)),
     );
     if (!result.allowed) throw new Error("Your rolling 24-hour inference spending limit has been reached.");
-    this.budgetReserved = true;
+    await this.ctx.storage.kv.put(`budget:${requestId}`, operatorAddress);
   }
 
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig> {
-    this.transactions = [];
-    this.toolResults = [];
-    this.chainSwitch = undefined;
-    this.suggestions = undefined;
-    this.metadata = undefined;
-    this.dexProvider = undefined;
-    this.usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
-    this.usageReported = false;
-    this.modelsUsed.clear();
-
-    const messages = toChatMessages(ctx.messages);
-    this.inputMessages = messages;
+    const configuration = await this.resolveConfiguration(ctx);
+    const requestId = ctx.requestId || crypto.randomUUID();
+    const inputMessages = ctx.messages.map((message) => ({
+      role: message.role as ChatMessage["role"],
+      content: textFromModelContent(message.content),
+    }));
+    const artifacts: TurnArtifacts = {
+      transactions: [],
+      toolCalls: [],
+      modelsUsed: new Set<string>(),
+    };
+    await this.preflightBilling(configuration, requestId);
+    const conversationId = this.name.startsWith("chat:") ? this.name.slice(5) : undefined;
     await recordConversationTitle(
       this.env,
-      this.configuration.context.operatorAddress,
-      this.name.startsWith("chat:") ? this.name.slice(5) : undefined,
-      this.inputMessages.find((message) => message.role === "user")?.content || "",
+      configuration.context.operatorAddress,
+      conversationId,
+      inputMessages.find((message) => message.role === "user")?.content || "",
     );
-    const messenger = this.getMessengerContext();
-    if (messenger?.author?.userId) {
-      const telegramUser = await getTelegramUser(this.env.KV, Number(messenger.author.userId));
-      const vault = telegramUser?.vaults[telegramUser.activeVaultIndex];
-      if (!telegramUser || !vault) {
-        throw new Error("Pair a vault from the Rigoblock web app before using Telegram.");
-      }
-      const operatorAddress = vault.operatorAddress || telegramUser.operatorAddress;
-      this.configuration.context = {
-        vaultAddress: vault.address,
-        chainId: vault.chainId,
-        operatorAddress,
-        operatorVerified: true,
-        isBrowserRequest: false,
-        executionMode: "delegated",
-      };
-      this.configuration.internalPayment = true;
-    } else {
-      this.configureWebTurn(ctx.body as unknown as TurnConfiguration);
-    }
-    if (!ctx.continuation && this.configuration.internalPayment && !this.internalPayment) {
-      await this.prepareInternalPayment();
-    }
-    const domains = detectDomains(messages);
-    const { context } = this.configuration;
+
+    const { context } = configuration;
+    const domains = detectDomains(inputMessages);
     const contextDocs = (context.contextDocs || [])
       .filter((doc) => typeof doc === "string" && doc.trim())
       .slice(0, 6)
@@ -248,65 +302,96 @@ CURRENT SESSION CONTEXT:
 - Operator wallet: ${context.operatorAddress || "not connected"}
 - Execution mode: ${context.executionMode || "manual"}
 ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
+    const tools = this.rigoblockTools(configuration, artifacts);
 
     return {
       system,
-      model: this.modelForTurn(),
-      activeTools: Object.keys(this.getTools()),
+      model: this.modelForTurn(configuration, artifacts.modelsUsed),
+      tools,
+      activeTools: Object.keys(tools),
       maxSteps: 8,
+      messageMetadata: ({ part }) => {
+        if (part.type !== "finish") return undefined;
+        return {
+          rigoblock: {
+            ...artifacts,
+            requestId,
+            context: { ...context, aiApiKey: undefined },
+            internalPayment: !!configuration.internalPayment,
+            externalPayment: !!configuration.externalPayment,
+            userProvider: !!configuration.aiApiKey,
+            confirmExecution: configuration.confirmExecution,
+            finalModel: configuration.aiModel || DEFAULT_MODEL,
+            modelsUsed: [...artifacts.modelsUsed],
+            usage: normalizeUsage(part.totalUsage),
+          } satisfies TurnMetadata,
+        };
+      },
     };
   }
 
-  getTools(): ToolSet {
+  private rigoblockTools(configuration: TurnConfiguration, artifacts: TurnArtifacts): ToolSet {
     const definitions = [...AGENT_TOOL_DEFINITIONS, ...getSkillTools()];
     return Object.fromEntries(definitions.map((definition) => {
       const name = definition.function.name;
       return [name, tool({
         description: definition.function.description,
         inputSchema: jsonSchema(definition.function.parameters as never),
-        execute: async (args) => this.executeRigoblockTool(name, args as Record<string, unknown>),
+        execute: async (args) => this.executeRigoblockTool(configuration, artifacts, name, args as Record<string, unknown>),
       })];
     }));
   }
 
-  private async executeRigoblockTool(name: string, args: Record<string, unknown>) {
-    const { context } = this.configuration;
+  private async executeRigoblockTool(
+    configuration: TurnConfiguration,
+    artifacts: TurnArtifacts,
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    const { context } = configuration;
     try {
       if (context.isBrowserRequest && VAULT_TX_TOOLS.has(name)) {
         const owner = await isVaultOwner(context.chainId, context.vaultAddress, context.operatorAddress!);
         if (!owner) throw new Error("Access denied: operator is not the vault owner");
       }
-      const toolPayment = this.configuration.aiApiKey && context.operatorAddress
-        ? await prepareTelegramPayment(this.env, context.operatorAddress, "POST", `/api/tools?toolName=${name}`)
-        : undefined;
+      let toolPayment: VerifiedInternalPayment | undefined;
+      if (configuration.aiApiKey && !configuration.externalPayment && context.operatorVerified && context.operatorAddress) {
+        const { paymentSignature } = await signBillingPayment(
+          this.env,
+          context.operatorAddress,
+          "POST",
+          `/api/tools?toolName=${name}`,
+        );
+        toolPayment = await verifyInternalX402Payment(this.env, "POST", `/api/tools?toolName=${name}`, paymentSignature);
+      }
       const result = await executeToolCall(this.env, context, name, args);
       let message = result.message;
       if (result.transaction) {
         const { tx, warning } = await prepareTransaction(this.env, context, result.transaction);
-        this.transactions.push(tx);
+        artifacts.transactions.push(tx);
         if (warning) message += `\n${warning}`;
       }
       if (result.chainSwitch) {
-        this.chainSwitch = result.chainSwitch;
+        artifacts.chainSwitch = result.chainSwitch;
         context.chainId = result.chainSwitch;
       }
-      if (result.suggestions?.length) this.suggestions = result.suggestions;
-      if (result.metadata) this.metadata = { ...this.metadata, ...result.metadata };
+      if (result.suggestions?.length) artifacts.suggestions = result.suggestions;
+      if (result.metadata) artifacts.metadata = { ...artifacts.metadata, ...result.metadata };
       if (name === "get_swap_quote" || name === "build_vault_swap") {
-        this.dexProvider = String(args.dex || "0x").toLowerCase() === "uniswap" ? "Uniswap" : "0x";
+        artifacts.dexProvider = String(args.dex || "0x").toLowerCase() === "uniswap" ? "Uniswap" : "0x";
       } else if (name.startsWith("gmx_")) {
-        this.dexProvider = "GMX";
+        artifacts.dexProvider = "GMX";
       } else if (name.startsWith("hyperliquid_")) {
-        this.dexProvider = "Hyperliquid";
+        artifacts.dexProvider = "Hyperliquid";
       } else if (name.startsWith("lighter_")) {
-        this.dexProvider = "Lighter";
+        artifacts.dexProvider = "Lighter";
       }
       if (toolPayment) {
-        await settleTelegramPayment(this.env, toolPayment, {
+        await settleInternalX402Payment(this.env, toolPayment, {
           [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount: getToolX402Price(name) }),
         });
       }
-      this.toolResults.push({
+      artifacts.toolCalls.push({
         name,
         arguments: args,
         result: message,
@@ -324,124 +409,111 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       const revertData = getRevertDataFromError(error);
       const decoded = revertData ? decodeRevertData(revertData) : null;
       const message = `Error: ${decoded || sanitizeError(error instanceof Error ? error.message : String(error))}`;
-      this.toolResults.push({ name, arguments: args, result: message, error: true });
+      artifacts.toolCalls.push({ name, arguments: args, result: message, error: true });
       return { message, error: true };
     }
   }
 
-  private recordUsage(usage: unknown): void {
-    if (!usage) return;
-    this.usageReported = true;
-    const normalized = usage as {
-      inputTokens?: number | { total?: number; cacheRead?: number };
-      outputTokens?: number | { total?: number };
-      cachedInputTokens?: number;
-    };
-    this.usage.inputTokens += typeof normalized.inputTokens === "number"
-      ? normalized.inputTokens
-      : normalized.inputTokens?.total ?? 0;
-    this.usage.cachedInputTokens += normalized.cachedInputTokens
-      ?? (typeof normalized.inputTokens === "object" ? normalized.inputTokens.cacheRead ?? 0 : 0);
-    this.usage.outputTokens += typeof normalized.outputTokens === "number"
-      ? normalized.outputTokens
-      : normalized.outputTokens?.total ?? 0;
-  }
-
-  onStepEnd(ctx: StepContext): void {
-    this.recordUsage(ctx.usage);
-  }
-
   async onChatResponse(result: Parameters<Think["onChatResponse"]>[0]): Promise<void> {
-    const preview = result.message.parts
-      .filter((part): part is { type: "text"; text: string } => part.type === "text")
-      .map((part) => part.text)
-      .join("");
+    const metadata = turnMetadata(result.message);
     const conversationId = this.name.startsWith("chat:") ? this.name.slice(5) : undefined;
     await recordConversationTurn(
       this.env,
-      this.configuration.context.operatorAddress,
+      metadata?.context.operatorAddress,
       conversationId,
-      preview,
-      this.inputMessages.filter((message) => message.role === "user").at(-1)?.content,
+      textFromParts(result.message.parts),
     );
-    if (!this.internalPayment || result.status !== "completed") return;
-    const payment = this.internalPayment;
-    this.internalPayment = undefined;
-    const artifacts = await this.getTurnArtifacts();
-    const response: ChatResponse = {
-      reply: await this.replyFromParts(result.message.parts),
-      toolCalls: artifacts.toolCalls,
-      modelsUsed: artifacts.modelsUsed,
-      finalModel: artifacts.finalModel,
-      usage: artifacts.usage,
-    };
-    const amount = estimateInferenceCost(this.inputMessages, response);
-    if (this.budgetReserved) {
-      await settleInferenceBudget(this.env, this.configuration.context.operatorAddress!, priceToAmount(amount));
-      this.budgetReserved = false;
+    if (!metadata || result.status !== "completed") return;
+
+    const settlementKey = `settlement:${result.requestId}`;
+    if (await this.ctx.storage.kv.get(settlementKey)) return;
+    await this.ctx.storage.kv.put(settlementKey, "settling");
+    const inputMessages = (await this.getMessages()).map((message) => ({
+      role: message.role as ChatMessage["role"],
+      content: textFromParts(message.parts),
+    }));
+    const amount = estimateInferenceCost(inputMessages, {
+      reply: textFromParts(result.message.parts),
+      toolCalls: metadata.toolCalls,
+      modelsUsed: metadata.modelsUsed,
+      finalModel: metadata.finalModel,
+      usage: metadata.usage,
+    }, !metadata.userProvider);
+    const budgetOperator = await this.ctx.storage.kv.get<string>(`budget:${result.requestId}`);
+    if (budgetOperator) {
+      await settleInferenceBudget(this.env, budgetOperator, priceToAmount(amount));
+      await this.ctx.storage.kv.delete(`budget:${result.requestId}`);
     }
-    await settleTelegramPayment(this.env, payment, {
-      [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount }),
-    });
+    if (metadata.internalPayment && metadata.context.operatorAddress) {
+      const { paymentSignature } = await signBillingPayment(
+        this.env,
+        metadata.context.operatorAddress,
+        "POST",
+        "/api/chat",
+      );
+      const payment = await verifyInternalX402Payment(this.env, "POST", "/api/chat", paymentSignature);
+      await settleInternalX402Payment(this.env, payment, {
+        [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount }),
+      });
+    }
+    await this.ctx.storage.kv.put(settlementKey, "settled");
   }
 
-  onChatError(error: unknown): unknown {
-    this.internalPayment = undefined;
-    if (this.budgetReserved) {
-      this.budgetReserved = false;
-      this.ctx.waitUntil(
-        releaseInferenceBudget(this.env, this.configuration.context.operatorAddress!).catch(() => {}),
-      );
+  onChatError(error: unknown, ctx?: { requestId?: string }): unknown {
+    if (ctx?.requestId) {
+      this.ctx.waitUntil((async () => {
+        const key = `budget:${ctx.requestId}`;
+        const operatorAddress = await this.ctx.storage.kv.get<string>(key);
+        if (!operatorAddress) return;
+        await releaseInferenceBudget(this.env, operatorAddress).catch(() => {});
+        await this.ctx.storage.kv.delete(key);
+      })());
     }
     return error;
   }
 
-  async getTurnArtifacts(): Promise<ThinkTurnArtifacts> {
-    return {
-      transactions: this.transactions,
-      toolCalls: this.toolResults,
-      chainSwitch: this.chainSwitch,
-      suggestions: this.suggestions,
-      metadata: this.metadata,
-      dexProvider: this.dexProvider,
-      usage: this.usageReported ? { ...this.usage } : undefined,
-      modelsUsed: [...this.modelsUsed],
-      finalModel: this.configuration.aiModel || DEFAULT_MODEL,
-    };
-  }
-
-  @callable()
-  async getBrowserResponse(): Promise<ChatResponse> {
-    const artifacts = await this.getTurnArtifacts();
-    const message = (await this.getMessages()).filter((item) => item.role === "assistant").at(-1);
+  private async responseForTurn(message: UIMessage): Promise<ChatResponse> {
+    const metadata = turnMetadata(message);
+    if (!metadata) throw new Error("Think completed without Rigoblock message metadata");
     const response: ChatResponse = {
-      reply: message ? await this.replyFromParts(message.parts) : "The agent could not complete this turn.",
-      toolCalls: artifacts.toolCalls,
-      transaction: artifacts.transactions.at(-1),
-      transactions: artifacts.transactions.length ? artifacts.transactions : undefined,
-      chainSwitch: artifacts.chainSwitch,
-      suggestions: artifacts.suggestions,
-      metadata: artifacts.metadata,
-      dexProvider: artifacts.dexProvider,
-      usage: artifacts.usage,
-      modelsUsed: artifacts.modelsUsed,
-      finalModel: artifacts.finalModel,
+      reply: textFromParts(message.parts),
+      toolCalls: metadata.toolCalls,
+      transaction: metadata.transactions.at(-1),
+      transactions: metadata.transactions.length ? metadata.transactions : undefined,
+      chainSwitch: metadata.chainSwitch,
+      suggestions: metadata.suggestions,
+      metadata: metadata.metadata,
+      dexProvider: metadata.dexProvider,
+      usage: metadata.usage,
+      modelsUsed: metadata.modelsUsed,
+      finalModel: metadata.finalModel,
     };
     return finalizeChatResponse(
       this.env,
       response,
-      this.configuration.context,
-      this.configuration.confirmExecution,
+      metadata.context,
+      metadata.confirmExecution,
     );
   }
 
-  replyFromParts(parts: Array<{ type: string }>): string {
-    const text = parts
-      .filter((part): part is { type: "text"; text: string } => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-      .trim();
-    const lastToolResult = [...this.toolResults].reverse().find((result) => !result.error && result.result);
-    return guardUnbackedExecutionReply(text || lastToolResult?.result || "Done.");
+  async runConfiguredTurn(messages: UIMessage[], configuration: TurnConfiguration): Promise<ChatResponse> {
+    const submission = await this.submitMessages(messages, {
+      metadata: { rigoblock: configuration },
+    });
+    const result = await this.waitForSubmission(submission.submissionId, { timeoutMs: 300_000 });
+    if (!result) throw new Error("Think submission disappeared before completion");
+    if (result.status !== "completed" || !result.messageId) {
+      throw new Error(result.error || `Think turn did not complete (${result.status})`);
+    }
+    const message = (await this.getMessages()).find((item) => item.id === result.messageId);
+    if (!message) throw new Error("Think completed without its assistant message");
+    return this.responseForTurn(message as UIMessage);
+  }
+
+  @callable()
+  async getBrowserResponse(requestId: string): Promise<ChatResponse> {
+    const message = (await this.getMessages()).find((item) => turnMetadata(item as UIMessage)?.requestId === requestId);
+    if (!message) throw new Error("Think completed without its assistant message");
+    return this.responseForTurn(message as UIMessage);
   }
 }

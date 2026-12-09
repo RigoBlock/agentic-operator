@@ -12,7 +12,7 @@
  */
 
 import { Hono, type Context } from "hono";
-import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode, ChatMessage } from "../types.js";
+import type { Env, AppVariables, ChatRequest, ChatResponse, RequestContext, ExecutionMode } from "../types.js";
 import { runThinkChat } from "../agent/chatTurn.js";
 import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { estimateInferenceCost } from "../services/inferenceCost.js";
@@ -20,74 +20,11 @@ import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from ".
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 
 import { sanitizeError } from "../config.js";
-import { priceToAmount } from "../services/billing.js";
-import {
-  releaseInferenceBudget,
-  reserveInferenceBudget,
-  settleInferenceBudget,
-  DEFAULT_INFERENCE_DAILY_LIMIT_USD,
-} from "../services/inferenceBudget.js";
 import { formatOutcomesMarkdown, executeStoredSimulation } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
-import { finalizeChatResponse } from "../services/chatExecution.js";
 import type { Address } from "viem";
 
 const chat = new Hono<{ Bindings: Env; Variables: AppVariables }>();
-
-async function reserveChatBudget(env: Env, ctx: RequestContext): Promise<boolean> {
-  if (!ctx.operatorAddress) return false;
-  const limit = ctx.inferenceDailyLimitUsd ?? (ctx.operatorVerified
-    ? await env.KV.get<number>(`inference-daily-limit:${ctx.operatorAddress.toLowerCase()}`, "json")
-    : undefined) ?? DEFAULT_INFERENCE_DAILY_LIMIT_USD;
-  if (!Number.isFinite(limit) || limit < 0 || limit > 10_000) {
-    throw new AuthError("Inference daily limit must be between 0 and 10000 USDC.", 400);
-  }
-  const result = await reserveInferenceBudget(
-    env,
-    ctx.operatorAddress,
-    BigInt(Math.round(limit * 1_000_000)),
-  );
-  if (!result.allowed) {
-    throw new AuthError("Your rolling 24-hour inference spending limit has been reached.", 429);
-  }
-  return true;
-}
-
-async function settleChatBudget(
-  env: Env,
-  ctx: RequestContext,
-  reserved: boolean,
-  amount: string,
-): Promise<void> {
-  if (!reserved || !ctx.operatorAddress) return;
-  await settleInferenceBudget(env, ctx.operatorAddress, priceToAmount(amount));
-}
-
-/** Regex matching assistant messages that advertised a pending transaction. */
-const PENDING_TX_MESSAGE_PATTERN = /🔔 .*ready\.|Tap ✅ Execute|Trade ready|Transaction ready|prepared.*awaiting confirmation|awaiting confirmation/i;
-
-/**
- * Discard stale pending-transaction advertisements from the conversation history.
- * When a user sends a new request instead of confirming a previous one, the old
- * prepared transaction is no longer relevant. Replacing the last such assistant
- * turn prevents the model from asking "do you want the old or new one?" and from
- * reusing stale calldata.
- */
-function sanitizePendingTransactionMessages(messages: ChatMessage[]): { messages: ChatMessage[]; staleTxNote?: string } {
-  const result = [...messages];
-  let staleTxNote: string | undefined;
-  for (let i = result.length - 1; i >= 0; i--) {
-    if (result[i].role === "assistant" && PENDING_TX_MESSAGE_PATTERN.test(result[i].content as string)) {
-      result[i] = {
-        ...result[i],
-        content: "A transaction was prepared but not executed; it has been discarded because the user sent a new request.",
-      };
-      staleTxNote = "The user's previous prepared transaction has been discarded. Treat this as a fresh request.";
-      break;
-    }
-  }
-  return { messages: result, staleTxNote };
-}
 
 /**
  * Shared auth gate for POST /api/chat.
@@ -171,9 +108,6 @@ async function authenticateChatOperator(
 }
 
 chat.post("/", async (c) => {
-  let budgetReserved = false;
-  let budgetEnv: Env | undefined;
-  let budgetOperator: Address | undefined;
   try {
     const body = await c.req.json<ChatRequest>();
 
@@ -235,18 +169,18 @@ chat.post("/", async (c) => {
 
     // ── Auth gate ──
     // x402 payment is the API access fee; operator auth is vault authorization.
+    // A verified operator uses Think's internal x402 billing, which still charges.
     // A caller-supplied provider key pays for inference directly instead.
-    // Signatures and sessions never waive payment.
     //
     //   x402 + no operator auth              → manual mode (unsigned tx data)
     //   x402 + operator auth (owner)         → manual or delegated
-    //   no x402 and no provider key          → 401
+    //   no x402 and no verified operator     → 401
     //
     // Delegated execution and vault-tx tool execution ALWAYS require proven vault
     // ownership (operatorVerified).
     const { operatorVerified, operatorAddress: verifiedOperatorAddress } = await authenticateChatOperator(c, body);
 
-    const hasVerifiedIdentity = !!c.get("x402Paid") || !!body.aiApiKey;
+    const hasVerifiedIdentity = operatorVerified || !!c.get("x402Paid");
     if (!hasVerifiedIdentity) {
       throw new AuthError("Wallet not connected. Connect your wallet and sign to authenticate.", 401);
     }
@@ -285,18 +219,6 @@ chat.post("/", async (c) => {
       return c.json({ error: "No valid messages provided" }, 400);
     }
 
-    // Keep only the last 10 messages to prevent context pollution.
-    let messages = allMessages.slice(-10);
-
-    // Discard any stale pending-transcription advertisement in the conversation
-    // history. If the user sends a new request instead of confirming the previous
-    // prepared transaction, the old quote is no longer relevant.
-    const sanitized = sanitizePendingTransactionMessages(messages);
-    messages = sanitized.messages;
-    const contextDocs = sanitized.staleTxNote
-      ? [...(body.contextDocs || []), sanitized.staleTxNote]
-      : body.contextDocs;
-
     const isBrowserRequest = c.get("operatorAuthVerified") ?? false;
 
     const ctx: RequestContext = {
@@ -309,7 +231,7 @@ chat.post("/", async (c) => {
       aiApiKey: body.aiApiKey,
       aiModel: body.aiModel,
       aiBaseUrl: body.aiBaseUrl,
-      contextDocs,
+      contextDocs: body.contextDocs,
       slippageBps: body.slippageBps,
       inferenceDailyLimitUsd: body.inferenceDailyLimitUsd,
     };
@@ -317,31 +239,23 @@ chat.post("/", async (c) => {
     // Request-scoped cache for the pre-swap NAV read so it is reused across
     // calldata-build and broadcast in a single delegated+confirmed transaction.
     const requestEnv: Env = { ...c.env, requestCache: new Map() };
-    budgetReserved = await reserveChatBudget(requestEnv, ctx);
-    if (budgetReserved) {
-      budgetEnv = requestEnv;
-      budgetOperator = ctx.operatorAddress;
-    }
+    const externallyPaid = !!c.get("x402Paid");
+    const response = await runThinkChat(
+      requestEnv,
+      allMessages,
+      ctx,
+      body.conversationId,
+      externallyPaid,
+      body.confirmExecution,
+    );
 
-    // ── Standard JSON response ──
-    const response: ChatResponse = await runThinkChat(requestEnv, messages, ctx, body.conversationId);
-
-    await finalizeChatResponse(requestEnv, response, ctx, body.confirmExecution);
-
-    // Set Settlement-Overrides so the facilitator charges the actual inference
-    // cost instead of the $0.20 upto ceiling. Every paid request takes this
-    // path; there is no browser-session payment exemption.
-    if (c.get("x402Paid")) {
-      const amount = estimateInferenceCost(messages, response);
-      await settleChatBudget(requestEnv, ctx, budgetReserved, amount);
+    if (externallyPaid) {
+      const amount = estimateInferenceCost(allMessages, response, !body.aiApiKey);
       c.header(SETTLEMENT_OVERRIDES_HEADER, JSON.stringify({ amount }));
     }
 
     return c.json(response);
   } catch (err) {
-    if (budgetReserved && budgetEnv && budgetOperator) {
-      await releaseInferenceBudget(budgetEnv, budgetOperator).catch(() => {});
-    }
     if (err instanceof AuthError) {
       return c.json({ error: err.message }, err.status as 401 | 403);
     }

@@ -438,7 +438,7 @@ export const navSyncSkill: StrategySkill = {
     }
   },
 
-  async runDue(env: Env, _processChat: unknown): Promise<void> {
+  async runDue(env: Env): Promise<void> {
     await runDueNavSyncs(env);
   },
 };

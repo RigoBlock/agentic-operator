@@ -324,17 +324,7 @@ async function revokeDelegation() {
 
 // Refresh delegation when vault changes
 setAfterValidateVault(async () => {
-  // Only load delegation data when the connected wallet IS the vault owner.
-  // Otherwise clear the panel so stale agent info doesn't persist.
-  const statusEl = document.getElementById('vault-status');
-  const isNonOwner = statusEl && statusEl.className.includes('error');
-  if (isNonOwner) {
-    setDelegationState(null);
-    setExecutionMode('manual');
-    updateDelegationUI(null);
-  } else {
-    refreshDelegationStatus();
-  }
+  refreshDelegationStatus();
 });
 
 // Auto-refresh delegation on load

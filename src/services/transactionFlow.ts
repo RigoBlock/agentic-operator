@@ -156,7 +156,7 @@ function assertExecutableTransactions(txs: UnsignedTransaction[]): void {
  * @param env Worker environment (must include KV and RPC credentials).
  * @param operatorAddress Vault owner address (lowercased internally).
  * @param vaultAddress Vault address the transactions target.
- * @param transactions Unsigned transactions produced by `processChat`.
+ * @param transactions Unsigned transactions produced by Think tool execution.
  * @param baseReply Human-friendly reply from the tool handler (e.g. "✅ NAV sync ready...").
  * @param hooks Channel-specific rendering hooks.
  * @returns A result describing either executed outcomes or pending confirmation.

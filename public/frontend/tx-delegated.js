@@ -143,11 +143,6 @@ async function confirmDelegatedExecution(btn) {
 
     if (!r.confirmed && !r.reverted) {
       pollPendingTx(r, tx.swapMeta, statusEl);
-    } else if (r.confirmed) {
-      const desc = tx.swapMeta
-        ? `${tx.swapMeta.sellAmount} ${tx.swapMeta.sellToken} → ${tx.swapMeta.buyAmount} ${tx.swapMeta.buyToken}`
-        : null;
-      setTimeout(() => window.autoProgressAfterTx(desc), 2000);
     }
 
     fetchAgentBalance(vaultInput.value.trim());

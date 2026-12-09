@@ -17,8 +17,8 @@ globs = ["**/gmxSdkRuntime.js"]
 
 [vars]
 
-# Cloudflare AI binding — runs catalog models (default LLM:
-# moonshotai/kimi-k3.1-pro-highspeed) directly through Cloudflare AI.
+# Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
+# (default: moonshotai/kimi-k3.1-pro-highspeed) through agents/models/ai-sdk.
 # Bindings don't require an API token.
 [ai]
 binding = "AI"

@@ -153,7 +153,7 @@ describe("POST /api/chat auth gate", () => {
     expect(ctx.operatorAddress?.toLowerCase()).toBe(ATTACKER_ADDRESS.toLowerCase());
   });
 
-  it("rejects valid operator auth without payment", async () => {
+  it("allows a verified operator to use Think internal billing", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     const app = createApp();
     const res = await app.request("/api/chat", {
@@ -171,8 +171,8 @@ describe("POST /api/chat auth gate", () => {
       }),
     }, { KV: createMockKV() } as Env);
 
-    expect(res.status).toBe(401);
-    expect(mockProcessChat).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockProcessChat).toHaveBeenCalledOnce();
   });
 
   it("rejects delegated execution when header auth address does NOT own the vault", async () => {
@@ -228,6 +228,22 @@ describe("POST /api/chat auth gate", () => {
     const ctx = mockProcessChat.mock.calls[0][2];
     expect(ctx.operatorVerified).toBe(false);
     expect(ctx.executionMode).toBe("manual");
+  });
+
+  it("does not let a provider key bypass operator auth and paid Rigoblock tools", async () => {
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "swap all to USDC" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+        aiApiKey: "caller-provider-key",
+      }),
+    }, { KV: createMockKV() } as Env);
+    expect(res.status).toBe(401);
+    expect(mockProcessChat).not.toHaveBeenCalled();
   });
 
   it("rejects requests with no auth and no x402 payment", async () => {
@@ -458,6 +474,28 @@ describe("POST /api/chat auth gate", () => {
     expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 
+  it("does not charge server token rates when the caller supplies the provider key", async () => {
+    mockProcessChat.mockResolvedValue({
+      reply: "quote ready",
+      toolCalls: [{ name: "get_swap_quote", arguments: {}, result: "quote", error: false }],
+      modelsUsed: ["caller/model"],
+      usage: { inputTokens: 100000, cachedInputTokens: 0, outputTokens: 10000 },
+    } as ChatResponse);
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "1" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "quote ETH" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+        aiApiKey: "caller-provider-key",
+      }),
+    }, { KV: createMockKV() } as Env);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0020");
+  });
+
   it("returns JSON when no verified payment context is present", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     const app = createApp();
@@ -557,13 +595,11 @@ describe("POST /api/chat auth gate", () => {
       { description: "First transaction", chainId: CHAIN_ID },
       { description: "Second transaction", chainId: CHAIN_ID },
     ];
-    mockProcessChat.mockResolvedValue({ reply: "Two transactions ready", transactions } as ChatResponse);
-    mockRunTransactionFlow.mockResolvedValue({
-      kind: "pending_confirmation",
+    mockProcessChat.mockResolvedValue({
+      reply: "Two transactions ready",
       transactions,
       operationId: "stored-operation-2",
-      reply: "Two transactions ready",
-    });
+    } as ChatResponse);
 
     const app = createApp();
     const res = await app.request(
@@ -586,7 +622,7 @@ describe("POST /api/chat auth gate", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(mockRunTransactionFlow.mock.calls[0][6]).toBe("confirm");
+    expect(mockRunTransactionFlow).not.toHaveBeenCalled();
     expect(((await res.json()) as any).operationId).toBe("stored-operation-2");
   });
 });

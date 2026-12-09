@@ -37,7 +37,6 @@ import { createOperatorAuthMiddleware } from "./middleware/operatorAuth.js";
 
 import { runAllSkills } from "./skills/index.js";
 import { getTwapEvents } from "./skills/twap.js";
-import { runThinkChat as processChat } from "./agent/chatTurn.js";
 import { DEFAULT_TOOL_X402_PRICE } from "./llm/tools.js";
 import { ensureWebhookRegistered, getWebhookSecret } from "./services/telegram.js";
 import { withEnv } from "./services/envContext.js";
@@ -111,7 +110,7 @@ app.use("*", async (c, next) => {
 
 // x402 payment gate — charges EVERY caller for /api/chat, /api/quotes, /api/tools.
 // No exemptions: the UI pays through the x402 client like any external agent.
-// Telegram's in-worker calls use the same resource server via telegramBilling.
+// Think's internal browser/Telegram billing uses that same resource server.
 app.use("*", createOperatorAuthMiddleware());
 app.use("*", createX402Middleware());
 
@@ -131,9 +130,10 @@ app.all("/agents/*", async (c) => {
   if (!records.some((record) => record.id === name.slice(5))) {
     return c.json({ error: "Conversation access denied" }, 403);
   }
-  return (await routeAgentRequest(c.req.raw, c.env, {
-    props: { operatorAddress: auth.address },
-  })) ?? c.notFound();
+  if (!c.env.RIGOBLOCK_AGENT) return c.json({ error: "Think agent binding is not configured" }, 503);
+  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, name);
+  await agent.setOperator(auth.address);
+  return (await routeAgentRequest(c.req.raw, c.env)) ?? c.notFound();
 });
 
 app.all("/messengers/*", async (c) => {
@@ -736,7 +736,7 @@ export default {
       : Promise.resolve();
 
     ctx.waitUntil(Promise.all([
-      withEnv(env, () => runAllSkills(env, processChat)),
+      withEnv(env, () => runAllSkills(env)),
       telegramRefresh,
     ]));
   },

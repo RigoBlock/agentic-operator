@@ -132,16 +132,8 @@ export const VAULT_TX_TOOLS = new Set<string>([
   "cancel_twap_order",
 ]);
 
-/** Human-facing labels for progress/status messages. Raw snake_case tool names
- *  must never be shown to users — display goes through this helper, which maps
- *  known tools to a friendly label and falls back to a spaced version of the name. */
-export { hasExecutionClaim, guardUnbackedExecutionReply } from "../agent/executionClaims.js";
-
-
 export function txActionLine(ctx: Pick<RequestContext, "executionMode">): string {
-  return ctx.executionMode === "delegated"
-    ? ""
-    : "Sign with your wallet to execute.";
+  return ctx.executionMode === "delegated" ? "" : "Sign with your wallet to execute.";
 }
 
 export interface ToolResult {

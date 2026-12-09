@@ -101,7 +101,7 @@ function makeBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function post(app: Hono, body: Record<string, unknown>) {
+async function post(app: Hono<{ Variables: AppVariables }>, body: Record<string, unknown>) {
   return app.request("http://localhost/api/tools?toolName=build_vault_swap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -110,7 +110,7 @@ async function post(app: Hono, body: Record<string, unknown>) {
 }
 
 describe("POST /api/tools execution mode", () => {
-  let app: Hono;
+  let app: Hono<{ Variables: AppVariables }>;
 
   beforeEach(() => {
     vi.clearAllMocks();

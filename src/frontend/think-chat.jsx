@@ -12,14 +12,17 @@ import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/fronte
 import { openWalletPicker } from '/frontend/wallet.js';
 import { ensureOperatorSession } from '/frontend/session.js';
 import { handleChatResponse } from '/frontend/chat-transactions.js';
+import { createConversation } from '/frontend/conversations.js';
+import { ConversationSidebar } from './conversations-ui.jsx';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
+const onboardingMarkup = chatEl.innerHTML;
 
 function messageText(message) {
   return message.parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
 }
 
-function ChatBridge({ conversationId }) {
+function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   const agent = useAgent({
     agent: 'RigoblockAgent',
     name: `chat:${conversationId}`,
@@ -46,7 +49,7 @@ function ChatBridge({ conversationId }) {
     },
     onTurnEnd: async (event) => {
       if (event.outcome === 'completed' && !event.replay) {
-        await handleChatResponse(await agent.call('getBrowserResponse'));
+        await handleChatResponse(await agent.call('getBrowserResponse', [event.requestId]));
       } else if (event.outcome === 'error' && !event.replay) {
         appendMessage('system', event.error || 'The agent could not complete this turn.');
       }
@@ -99,26 +102,39 @@ function ChatBridge({ conversationId }) {
       }
     };
     window.addEventListener('rigoblock:send', send);
-    window.autoProgressAfterTx = (description) => {
-      const reply = messageText(chat.messages.filter((message) => message.role === 'assistant').at(-1) || { parts: [] });
-      if (!/step\s+\d+\s*(of|\/)\s*\d+|next\s+step|after\s+this|then\s+(i['’]ll|we['’]ll)/i.test(reply)) return;
-      return chat.sendMessage({
-        text: `Transaction confirmed${description ? `: ${description}` : ''}. Continue to the next step.`,
-      });
-    };
     return () => window.removeEventListener('rigoblock:send', send);
   }, [agent, chat.sendMessage, chat.isStreaming]);
+
+  useEffect(() => {
+    if (!initialMessage) return;
+    inputEl.value = initialMessage;
+    window.dispatchEvent(new Event('rigoblock:send'));
+    onInitialSent();
+  }, []);
 
   return null;
 }
 
 function App() {
   const [conversationId, setConversationId] = useState(null);
+  const [initialMessage, setInitialMessage] = useState(null);
   useEffect(() => {
     const update = (event) => setConversationId(event.detail);
-    const send = () => {
+    const send = async () => {
       if (conversationId) return;
-      if (!connectedAddress) openWalletPicker();
+      const text = inputEl.value.trim();
+      if (!text) return;
+      if (!connectedAddress) {
+        openWalletPicker();
+        return;
+      }
+      try {
+        await ensureOperatorSession();
+        const conversation = await createConversation({ title: text.slice(0, 60) });
+        if (conversation) setInitialMessage(text);
+      } catch (error) {
+        appendMessage('system', error instanceof Error ? error.message : String(error));
+      }
     };
     window.addEventListener('rigoblock:conversation', update);
     window.addEventListener('rigoblock:send', send);
@@ -128,14 +144,17 @@ function App() {
     };
   }, [conversationId]);
   useEffect(() => {
-    const inputArea = document.getElementById('input-area');
-    if (inputArea) inputArea.style.display = conversationId ? '' : 'none';
     if (!conversationId) {
-      chatEl.innerHTML = '';
+      chatEl.innerHTML = onboardingMarkup;
       window.updateOnboardingVisibility?.();
     }
   }, [conversationId]);
-  return conversationId ? <ChatBridge conversationId={conversationId} /> : null;
+  return conversationId ? <ChatBridge
+    conversationId={conversationId}
+    initialMessage={initialMessage}
+    onInitialSent={() => setInitialMessage(null)}
+  /> : null;
 }
 
 createRoot(document.getElementById('agent-status')).render(<App />);
+createRoot(document.getElementById('conversation-sidebar')).render(<ConversationSidebar />);

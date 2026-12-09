@@ -4,8 +4,10 @@ import { getToolX402Price } from "../llm/tools.js";
 export function estimateInferenceCost(
   inputMessages: ChatMessage[],
   response: ChatResponse,
+  serverInference = true,
 ): string {
   const toolName = response.toolCalls?.[0]?.name;
+  if (!serverInference) return toolName ? getToolX402Price(toolName) : "$0.0030";
   if ((response.modelsUsed?.length ?? 0) === 0 && toolName) {
     return getToolX402Price(toolName);
   }

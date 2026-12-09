@@ -26,7 +26,7 @@ import { appendMessage, renderRichContent } from './chat-ui.js';
 import './think-chat.js';
 import './settings-ui.js';
 import { handleChatResponse } from './chat-transactions.js';
-import { conversationControls, restoreConversations } from './conversations.js';
+import { restoreConversations } from './conversations.js';
 
 import {
   showTransactionModal, confirmTransaction,
@@ -240,7 +240,6 @@ document.addEventListener('DOMContentLoaded', () => {
   syncExecutionMode();
 
   // Chat history
-  conversationControls();
   restoreConversations();
 
   // Start strategy poller if vault is set
