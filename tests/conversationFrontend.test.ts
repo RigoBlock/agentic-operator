@@ -15,7 +15,7 @@ vi.mock("../public/frontend/state.js", () => ({
 vi.mock("../public/frontend/session.js", () => ({ ensureOperatorSession: vi.fn(async () => {}) }));
 vi.mock("../public/frontend/settings.js", () => ({ getAiRequestParams: () => ({}) }));
 
-import { createConversation } from "../public/frontend/conversations.js";
+import { createConversation, restoreConversations } from "../public/frontend/conversations.js";
 
 describe("conversation creation", () => {
   beforeEach(() => {
@@ -39,5 +39,14 @@ describe("conversation creation", () => {
     expect(second.id).toBe("chat-1");
     expect(third.id).toBe("chat-1");
     expect(fetchMock.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+  });
+
+  it("does not create a chat when restored history is empty", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ conversations: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await restoreConversations()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1]?.method || "GET").toBe("GET");
   });
 });

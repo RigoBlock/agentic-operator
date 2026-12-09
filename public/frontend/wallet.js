@@ -331,6 +331,7 @@ setTimeout(async () => {
         document.getElementById('connect-btn').textContent = 'Disconnect';
         document.getElementById('connect-btn').classList.add('active');
         appendMessage('system', `Reconnected: ${connectedAddress.slice(0, 6)}…${connectedAddress.slice(-4)} ✓`);
+        await window.restoreConversations();
         if (vaultInput.value.trim().length === 42) {
           await window.validateVault();
         }

@@ -40,4 +40,33 @@ describe("RigoblockThink browser configuration", () => {
     await agent.configureWebTurn({ context, aiApiKey: "user-provider-key" });
     expect(agent.configuration.internalPayment).toBe(false);
   });
+
+  it("enables Think-native session compaction", () => {
+    const agent: any = Object.create(RigoblockThink.prototype);
+    const session = {
+      onCompaction: vi.fn(() => session),
+      compactAfter: vi.fn(() => session),
+    };
+
+    agent.configureSession(session);
+
+    expect(session.onCompaction).toHaveBeenCalledOnce();
+    expect(session.compactAfter).toHaveBeenCalledWith(80_000);
+  });
+
+  it("keeps Think error handling synchronous and schedules budget cleanup", () => {
+    const agent: any = Object.create(RigoblockThink.prototype);
+    agent.configuration = { context: { ...context, operatorAddress: context.vaultAddress } };
+    agent.internalPayment = {};
+    agent.budgetReserved = true;
+    agent.ctx = { waitUntil: vi.fn() };
+
+    const failure = new Error("payment failed");
+    const result = agent.onChatError(failure);
+
+    expect(result).toBe(failure);
+    expect(agent.internalPayment).toBeUndefined();
+    expect(agent.budgetReserved).toBe(false);
+    expect(agent.ctx.waitUntil).toHaveBeenCalledOnce();
+  });
 });

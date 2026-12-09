@@ -34,6 +34,57 @@ async function saveIndex(env: Env, operator: string, records: ConversationMetada
   await env.KV.put(indexKey(operator), JSON.stringify(records));
 }
 
+function conversationKey(record: ConversationMetadata): string {
+  return [
+    record.title,
+    record.preset,
+    record.model || "",
+    record.vaultAddress?.toLowerCase() || "",
+    record.chainId || 0,
+  ].join(":");
+}
+
+async function hasNoMessages(env: Env, conversationId: string): Promise<boolean> {
+  const messages = await getConversationAgent(env, conversationId).getMessages() as unknown[];
+  return messages.length === 0;
+}
+
+async function pruneEmptyDuplicates(
+  env: Env,
+  operator: string,
+  records: ConversationMetadata[],
+): Promise<ConversationMetadata[]> {
+  records.sort((a, b) => b.updatedAt - a.updatedAt);
+  const seen = new Set<string>();
+  const kept: ConversationMetadata[] = [];
+  for (const record of records) {
+    const key = conversationKey(record);
+    if (seen.has(key) && await hasNoMessages(env, record.id)) continue;
+    seen.add(key);
+    kept.push(record);
+  }
+  if (kept.length !== records.length) await saveIndex(env, operator, kept);
+  return kept;
+}
+
+export async function recordConversationTitle(
+  env: Env,
+  operatorAddress: string | undefined,
+  conversationId: string | undefined,
+  title: string,
+): Promise<void> {
+  if (!operatorAddress || !conversationId || !title.trim()) return;
+  const records = await loadIndex(env, operatorAddress.toLowerCase());
+  const index = records.findIndex((record) => record.id === conversationId);
+  if (index < 0 || records[index].title !== "Trading chat") return;
+  records[index] = {
+    ...records[index],
+    title: title.trim().slice(0, 60),
+    updatedAt: Date.now(),
+  };
+  await saveIndex(env, operatorAddress.toLowerCase(), records);
+}
+
 export async function recordConversationTurn(
   env: Env,
   operatorAddress: string | undefined,
@@ -58,8 +109,7 @@ export async function recordConversationTurn(
 conversations.get("/", async (c) => {
   const operator = operatorFrom(c);
   if (!operator) return c.json({ error: "Authentication required" }, 401);
-  const records = await loadIndex(c.env, operator);
-  records.sort((a, b) => b.updatedAt - a.updatedAt);
+  const records = await pruneEmptyDuplicates(c.env, operator, await loadIndex(c.env, operator));
   return c.json({ conversations: records });
 });
 
@@ -85,6 +135,12 @@ conversations.post("/", async (c) => {
     updatedAt: now,
   };
   const records = await loadIndex(c.env, operator);
+  records.sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const candidate of records) {
+    if (conversationKey(candidate) === conversationKey(record) && await hasNoMessages(c.env, candidate.id)) {
+      return c.json(candidate, 200);
+    }
+  }
   records.push(record);
   await saveIndex(c.env, operator, records);
   return c.json(record, 201);

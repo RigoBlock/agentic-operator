@@ -83,19 +83,34 @@ describe("signature redemption", () => {
     mockVerifySig.mockResolvedValue(true);
   });
 
-  it("valid signature authenticates and mints a session (token header + HttpOnly cookie)", async () => {
+  it("valid signature authenticates and mints a header session without cookies", async () => {
     const { app, env } = createApp();
     const res = await redeem(app, env);
     expect(res.status).toBe(200);
     const token = res.headers.get("X-Session-Token");
     expect(token).toMatch(/^0x[0-9a-f]{64}$/);
-    const cookie = res.headers.get("Set-Cookie")!;
-    expect(cookie).toContain("rb_session=");
-    expect(cookie).toContain("HttpOnly");
-    expect(cookie).toContain("SameSite=Strict");
+    expect(res.headers.get("Set-Cookie")).toBeNull();
     const json = (await res.json()) as any;
     expect(json.auth).toBe(true);
     expect(json.opAuth.address).toBe(ADDR);
+  });
+
+  it("a stale legacy cookie does not block wallet-signature recovery", async () => {
+    const { app, env } = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: {
+        cookie: `rb_session=0x${"ff".repeat(32)}`,
+        "x-operator-address": ADDR,
+        "x-auth-signature": "0xdeadbeef",
+        "x-auth-timestamp": String(Date.now()),
+        "user-agent": "test-agent/1.0",
+      },
+    }, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Session-Token")).toBeTruthy();
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+    expect((await res.json() as any).auth).toBe(true);
   });
 
   it("same signature re-presented from the same context re-issues the same session", async () => {
@@ -128,7 +143,14 @@ describe("signature redemption", () => {
     for (const path of ["/api/chat", "/api/delegation/status"]) {
       const res = await app.request(
         path,
-        { method: path === "/api/chat" ? "POST" : "GET", headers: { "x-session-token": token, "user-agent": "test-agent/1.0" } },
+        {
+          method: path === "/api/chat" ? "POST" : "GET",
+          headers: {
+            "x-session-token": token,
+            "user-agent": "test-agent/1.0",
+            cookie: `rb_session=0x${"ff".repeat(32)}`,
+          },
+        },
         env,
       );
       expect(res.status).toBe(200);
@@ -251,7 +273,7 @@ describe("signature redemption", () => {
     expect(res.status).toBe(401);
   });
 
-  it("stale session COOKIE degrades to anonymous on public routes (no 401 loop)", async () => {
+  it("legacy session cookies are ignored on public routes", async () => {
     const { app, env } = createApp();
     const res = await app.request(
       "/api/delegation/status",

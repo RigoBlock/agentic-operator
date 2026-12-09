@@ -8,9 +8,9 @@
   "type": "module",
   "scripts": {
     "dev": "yarn build:frontend && wrangler dev",
-    "dev:staging": "yarn build:frontend && wrangler dev --var PUBLIC_ORIGIN=https://staging.trader.rigoblock.com",
+    "dev:staging": "yarn build:frontend && wrangler dev --var PUBLIC_ORIGIN=https://trader.staging.rigoblock.com",
     "deploy": "yarn build:frontend && wrangler deploy --env=\"\"",
-    "deploy:staging": "yarn build:frontend && wrangler preview --name staging",
+    "deploy:staging": "yarn build:frontend && wrangler preview --name trader",
     "deploy:production": "yarn build:frontend && wrangler deploy --env=\"\"",
     "build": "yarn build:frontend && tsc --noEmit",
     "build:frontend": "esbuild src/frontend/think-chat.jsx --bundle --format=esm --minify --external:/frontend/* --outfile=public/frontend/think-chat.js && esbuild src/frontend/settings-ui.jsx --bundle --format=esm --minify --external:/frontend/* --outfile=public/frontend/settings-ui.js",
@@ -64,6 +64,6 @@
     "tsx": "^4.22.4",
     "typescript": "^5.6.0",
     "vitest": "^4.1.0",
-    "wrangler": "^4.171.0"
+    "wrangler": "4.172.1"
   }
 }

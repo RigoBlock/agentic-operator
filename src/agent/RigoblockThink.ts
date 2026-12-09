@@ -1,6 +1,7 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { jsonSchema, tool, type LanguageModel, type ToolSet } from "ai";
-import { Think, type StepContext, type TurnConfig, type TurnContext } from "@cloudflare/think";
+import { generateText, jsonSchema, tool, type LanguageModel, type ToolSet } from "ai";
+import { Think, type Session, type StepContext, type TurnConfig, type TurnContext } from "@cloudflare/think";
+import { createCompactFunction } from "agents/sessions";
 import { callable } from "agents";
 import type { ThinkMessengers } from "@cloudflare/think/messengers";
 import telegramMessenger from "@cloudflare/think/messengers/telegram";
@@ -35,7 +36,7 @@ import {
   settleInferenceBudget,
   DEFAULT_INFERENCE_DAILY_LIMIT_USD,
 } from "../services/inferenceBudget.js";
-import { recordConversationTurn } from "../routes/conversations.js";
+import { recordConversationTitle, recordConversationTurn } from "../routes/conversations.js";
 import { isVaultOwner } from "../services/vault.js";
 import { finalizeChatResponse } from "../services/chatExecution.js";
 
@@ -149,14 +150,25 @@ export class RigoblockThink extends Think<Env> {
     };
   }
 
-  private modelForTurn(): LanguageModel | string {
+  private modelForTurn(): LanguageModel {
     const { aiApiKey, aiModel, aiBaseUrl } = this.configuration;
     const model = aiModel || DEFAULT_MODEL;
     this.modelsUsed.add(model);
     if (aiApiKey) {
       return createOpenAI({ apiKey: aiApiKey, ...(aiBaseUrl ? { baseURL: aiBaseUrl } : {}) })(model);
     }
-    return model;
+    return this.resolveModel(model);
+  }
+
+  configureSession(session: Session): Session {
+    return session.onCompaction(createCompactFunction({
+      summarize: async (prompt) => {
+        const { text, usage } = await generateText({ model: this.modelForTurn(), prompt });
+        this.recordUsage(usage);
+        return text;
+      },
+      keepRecentTokens: 20_000,
+    })).compactAfter(80_000);
   }
 
   private async prepareInternalPayment(): Promise<void> {
@@ -187,6 +199,12 @@ export class RigoblockThink extends Think<Env> {
 
     const messages = toChatMessages(ctx.messages);
     this.inputMessages = messages;
+    await recordConversationTitle(
+      this.env,
+      this.configuration.context.operatorAddress,
+      this.name.startsWith("chat:") ? this.name.slice(5) : undefined,
+      this.inputMessages.find((message) => message.role === "user")?.content || "",
+    );
     const messenger = this.getMessengerContext();
     if (messenger?.author?.userId) {
       const telegramUser = await getTelegramUser(this.env.KV, Number(messenger.author.userId));
@@ -311,11 +329,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     }
   }
 
-  onStepEnd(ctx: StepContext): void {
-    const usage = ctx.usage;
+  private recordUsage(usage: unknown): void {
     if (!usage) return;
     this.usageReported = true;
-    const normalized = usage as unknown as {
+    const normalized = usage as {
       inputTokens?: number | { total?: number; cacheRead?: number };
       outputTokens?: number | { total?: number };
       cachedInputTokens?: number;
@@ -328,6 +345,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     this.usage.outputTokens += typeof normalized.outputTokens === "number"
       ? normalized.outputTokens
       : normalized.outputTokens?.total ?? 0;
+  }
+
+  onStepEnd(ctx: StepContext): void {
+    this.recordUsage(ctx.usage);
   }
 
   async onChatResponse(result: Parameters<Think["onChatResponse"]>[0]): Promise<void> {
@@ -364,12 +385,15 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     });
   }
 
-  async onChatError(): Promise<void> {
+  onChatError(error: unknown): unknown {
     this.internalPayment = undefined;
     if (this.budgetReserved) {
-      await releaseInferenceBudget(this.env, this.configuration.context.operatorAddress!).catch(() => {});
       this.budgetReserved = false;
+      this.ctx.waitUntil(
+        releaseInferenceBudget(this.env, this.configuration.context.operatorAddress!).catch(() => {}),
+      );
     }
+    return error;
   }
 
   async getTurnArtifacts(): Promise<ThinkTurnArtifacts> {

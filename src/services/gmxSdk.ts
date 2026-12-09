@@ -1,4 +1,4 @@
-import { GmxSdk } from "@gmx-io/sdk";
+import type { GmxSdk } from "@gmx-io/sdk";
 import type { Address } from "viem";
 import { getRpcUrl } from "../config.js";
 import { getRpcProvider } from "./rpcClient.js";
@@ -7,8 +7,11 @@ import type { Env } from "../types.js";
 const GMX_ORACLE_URL = "https://arbitrum-api.gmxinfra.io";
 const GMX_SUBSQUID_URL = "https://gmx.squids.live/gmx-synthetics-arbitrum:prod/api/graphql";
 
-export function createGmxSdk(account?: Address): GmxSdk {
-  const publicClient = getRpcProvider(42161);
+export async function createGmxSdk(account?: Address): Promise<GmxSdk> {
+  const [{ GmxSdk }, publicClient] = await Promise.all([
+    import("./gmxSdkRuntime.js"),
+    Promise.resolve(getRpcProvider(42161)),
+  ]);
 
   return new GmxSdk({
     chainId: 42161,

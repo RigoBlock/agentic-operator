@@ -55,7 +55,17 @@ describe("POST /api/oracle/refresh", () => {
       },
       mockEnv(),
     );
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(402);
+  });
+
+  it("returns 402 for browser-verified callers without payment", async () => {
+    const app = createApp();
+    const res = await app.request("/api/oracle/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-operator-auth-verified": "true" },
+      body: JSON.stringify({ token: "GRG", chainId: 8453 }),
+    }, mockEnv());
+    expect(res.status).toBe(402);
   });
 
   it("returns 400 when token is missing", async () => {

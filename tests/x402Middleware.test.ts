@@ -88,7 +88,7 @@ describe("payment-only invariant (regression: no auth bypass)", () => {
     expect(res.status).toBe(503);
   });
 
-  it("the HttpOnly session cookie does NOT skip payment", async () => {
+  it("a legacy session cookie is ignored and does NOT skip payment", async () => {
     const { app, env } = createApp();
     const res = await app.request(
       "/api/chat",

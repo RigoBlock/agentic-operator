@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
+import type { AppVariables } from "../src/types.js";
 
 const {
   mockVerifyOperatorAuth,
@@ -79,7 +80,11 @@ const DRAFT_TX = {
 };
 
 function createApp() {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AppVariables }>();
+  app.use("/api/tools/*", async (c, next) => {
+    c.set("x402Paid", true);
+    await next();
+  });
   app.route("/api/tools", tools);
   return app;
 }
@@ -181,8 +186,8 @@ describe("POST /api/tools execution mode", () => {
         authTimestamp: undefined,
       }),
     );
-    expect(res.status).toBe(401);
-    expect(mockExecuteToolCall).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockExecuteToolCall.mock.calls[0][1].executionMode).toBe("manual");
     expect(mockRunTransactionFlow).not.toHaveBeenCalled();
   });
 });

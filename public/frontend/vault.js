@@ -234,8 +234,8 @@ async function validateVault() {
     saveVault(addr, foundChainId, name);
     valid = true;
   } catch {
-    status.className = 'vault-info-badge error';
-    status.textContent = 'not a vault on any chain';
+    status.className = 'vault-info-badge';
+    status.textContent = '';
   }
 
   // Post-validation work: delegation refresh, strategy polling, trade settings.

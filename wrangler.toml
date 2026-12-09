@@ -3,11 +3,17 @@ main = "src/index.ts"
 compatibility_date = "2026-12-04"
 compatibility_flags = ["nodejs_compat"]
 minify = true
-
-# Match the dashboard settings (the *.workers.dev subdomain and preview URLs
-# are enabled in the Cloudflare Dashboard).
+find_additional_modules = true
+base_dir = "./src"
 workers_dev = true
 preview_urls = true
+
+[build]
+command = "npx esbuild src/services/gmxSdkRuntime.ts --bundle --platform=node --format=esm --minify --external:node:* --external:cloudflare:* --external:node-liblzma --loader:.node=empty --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=src/services/gmxSdkRuntime.js"
+
+[[rules]]
+type = "ESModule"
+globs = ["**/gmxSdkRuntime.js"]
 
 [vars]
 
@@ -72,36 +78,23 @@ storage = "sqlite"
 # CDP_WALLET_SECRET     — Coinbase Developer Platform wallet secret (agent wallet signing)
 
 # ── Routes ─────────────────────────────────────────────────────────────
-# Match the remote dashboard configuration so deploys don't accidentally
-# drop existing routes. Patterns are ordered from most-specific to root.
+# Production and Preview use separate base domains. The Preview-only root domain
+# serves <preview-name>.staging.rigoblock.com without a *.trader.rigoblock.com wildcard.
 [[routes]]
-pattern = "trader.rigoblock.com/api/oracle/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/tools/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/quote/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/chat/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/telegram/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/gas-policy"
+pattern = "trader.rigoblock.com/*"
 zone_name = "rigoblock.com"
 
 [[routes]]
 pattern = "trader.rigoblock.com"
 zone_name = "rigoblock.com"
 custom_domain = true
+previews_enabled = false
+
+[[routes]]
+pattern = "staging.rigoblock.com"
+zone_name = "rigoblock.com"
+custom_domain = true
+enabled = false
 previews_enabled = true
 
 # ── CPU time limit ─────────────────────────────────────────────────────
@@ -122,7 +115,7 @@ crons = ["*/5 * * * *"]
 # isolated Durable Object storage automatically; cron and production routes are
 # deliberately not configurable here.
 [previews.vars]
-PUBLIC_ORIGIN = "https://staging.trader.rigoblock.com"
+PUBLIC_ORIGIN = "https://trader.staging.rigoblock.com"
 
 [previews.ai]
 binding = "AI"

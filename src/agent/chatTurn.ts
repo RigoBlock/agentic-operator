@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 import type { ChatMessage, ChatResponse, Env, RequestContext } from "../types.js";
-import type { RigoblockThink, ThinkTurnArtifacts } from "./RigoblockThink.js";
+import type { RigoblockThink } from "./RigoblockThink.js";
 
 function toUiMessage(message: ChatMessage): UIMessage | null {
   if (message.role !== "user" && message.role !== "assistant") return null;
@@ -32,21 +32,6 @@ export async function runThinkChat(
   });
   const source = conversationId ? messages.slice(-1) : messages;
   const input = source.map(toUiMessage).filter((message): message is UIMessage => message !== null);
-  const result = await agent.saveMessages(input);
-  const artifacts = await agent.getTurnArtifacts() as ThinkTurnArtifacts;
-  const message = (await agent.getMessages() as UIMessage[])
-    .filter((item) => item.role === "assistant").at(-1);
-  return {
-    reply: result.error || (message ? await agent.replyFromParts(message.parts) : "The agent could not complete this turn."),
-    toolCalls: artifacts.toolCalls,
-    transaction: artifacts.transactions.at(-1),
-    transactions: artifacts.transactions.length ? artifacts.transactions : undefined,
-    chainSwitch: artifacts.chainSwitch,
-    suggestions: artifacts.suggestions,
-    metadata: artifacts.metadata,
-    dexProvider: artifacts.dexProvider,
-    modelsUsed: artifacts.modelsUsed,
-    finalModel: artifacts.finalModel,
-    usage: artifacts.usage,
-  };
+  await agent.saveMessages(input);
+  return agent.getBrowserResponse();
 }

@@ -129,6 +129,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
@@ -150,6 +151,28 @@ describe("POST /api/chat auth gate", () => {
     const ctx = mockProcessChat.mock.calls[0][2];
     expect(ctx.operatorVerified).toBe(true);
     expect(ctx.operatorAddress?.toLowerCase()).toBe(ATTACKER_ADDRESS.toLowerCase());
+  });
+
+  it("rejects valid operator auth without payment", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: {
+        "x-operator-address": ATTACKER_ADDRESS,
+        "x-auth-signature": "0x1234",
+        "x-auth-timestamp": String(Date.now()),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "hello" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+      }),
+    }, { KV: createMockKV() } as Env);
+
+    expect(res.status).toBe(401);
+    expect(mockProcessChat).not.toHaveBeenCalled();
   });
 
   it("rejects delegated execution when header auth address does NOT own the vault", async () => {
@@ -235,7 +258,7 @@ describe("POST /api/chat auth gate", () => {
       "/api/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "true" },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
           chainId: CHAIN_ID,
@@ -273,6 +296,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "deploy a smart pool" }],
@@ -446,6 +470,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
@@ -545,7 +570,7 @@ describe("POST /api/chat auth gate", () => {
       "/api/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "true" },
         body: JSON.stringify({
           messages: [{ role: "user", content: "do it" }],
           chainId: CHAIN_ID,

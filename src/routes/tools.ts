@@ -5,9 +5,8 @@
  * Useful for agents that want to call specific tools programmatically
  * without paying for LLM processing.
  *
- * Auth: Same model as /api/chat — x402 or browser auth.
- * Vault-modifying tools (build_vault_swap, etc.) require operator auth
- * for delegated execution. Read-only tools work with just x402.
+ * Auth: x402 is always required for API access. Operator authentication is
+ * only for vault ownership and delegated execution, never for payment.
  */
 
 import { Hono } from "hono";
@@ -80,11 +79,9 @@ function getToolCategory(name: string): string {
 // Returns the full catalog with schemas so agents know what each tool does
 // and what arguments to pass. Requires x402 payment (exact scheme, $0.0024 USDC).
 tools.get("/", async (c) => {
-  // Local auth guard: if x402 middleware failed to initialize or payment was
-  // skipped, require operator signature verification. This prevents the paid catalog from
-  // becoming publicly accessible during a facilitator outage.
-  const isOperatorAuth = c.get("operatorAuthVerified") ?? false;
-  if (!c.get("x402Paid") && !isOperatorAuth) {
+  // Payment is mandatory even if the facilitator is unavailable or the caller
+  // presents a valid operator signature or session.
+  if (!c.get("x402Paid")) {
     return c.json({ error: "Authentication required" }, 401);
   }
 
@@ -155,6 +152,8 @@ tools.post("/", async (c) => {
     // but it does NOT prove ownership of the request's vaultAddress. We must still
     // call verifyOperatorRequestAuth with the verified header address and the request's
     // vaultAddress before granting operatorVerified.
+    if (!c.get("x402Paid")) return c.json({ error: "Payment required" }, 402);
+
     const hasBodyAuth = !!(body.operatorAddress && body.authSignature && body.authTimestamp);
     const headerAuth = c.get("operatorAuth");
     const isOperatorAuth = c.get("operatorAuthVerified") ?? false;
@@ -191,8 +190,6 @@ tools.post("/", async (c) => {
       });
       operatorVerified = true;
       verifiedOperatorAddress = headerAuth.address;
-    } else if (!c.get("x402Paid") && !isOperatorAuth) {
-      throw new AuthError("Authentication required", 401);
     }
 
     // If we have a verified header identity but no ownership proof, expose the

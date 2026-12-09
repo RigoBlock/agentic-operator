@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAgent } from 'agents/react';
 import { useAgentChat } from '@cloudflare/think/react';
@@ -12,7 +12,6 @@ import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/fronte
 import { openWalletPicker } from '/frontend/wallet.js';
 import { ensureOperatorSession } from '/frontend/session.js';
 import { handleChatResponse } from '/frontend/chat-transactions.js';
-import { createConversation } from '/frontend/conversations.js';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
 
@@ -29,7 +28,6 @@ function ChatBridge({ conversationId }) {
   const chat = useAgentChat({
     agent,
     experimental_throttle: 50,
-    getInitialMessages: null,
     body: () => {
       const context = {
         vaultAddress: vaultInput.value.trim() || ZERO_VAULT,
@@ -116,13 +114,11 @@ function ChatBridge({ conversationId }) {
 
 function App() {
   const [conversationId, setConversationId] = useState(null);
-  const pendingSend = useRef(false);
   useEffect(() => {
     const update = (event) => setConversationId(event.detail);
-    const send = async () => {
+    const send = () => {
       if (conversationId) return;
-      const conversation = await createConversation();
-      pendingSend.current = !!conversation;
+      if (!connectedAddress) openWalletPicker();
     };
     window.addEventListener('rigoblock:conversation', update);
     window.addEventListener('rigoblock:send', send);
@@ -132,10 +128,12 @@ function App() {
     };
   }, [conversationId]);
   useEffect(() => {
-    if (!conversationId || !pendingSend.current) return;
-    pendingSend.current = false;
-    const timer = setTimeout(() => window.dispatchEvent(new Event('rigoblock:send')), 0);
-    return () => clearTimeout(timer);
+    const inputArea = document.getElementById('input-area');
+    if (inputArea) inputArea.style.display = conversationId ? '' : 'none';
+    if (!conversationId) {
+      chatEl.innerHTML = '';
+      window.updateOnboardingVisibility?.();
+    }
   }, [conversationId]);
   return conversationId ? <ChatBridge conversationId={conversationId} /> : null;
 }

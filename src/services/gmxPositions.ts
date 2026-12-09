@@ -472,7 +472,7 @@ export async function getGmxPositions(
 async function getGmxPositionsFromSdk(
   vaultAddress: Address,
 ): Promise<GmxPosition[]> {
-  const sdk = createGmxSdk(vaultAddress);
+  const sdk = await createGmxSdk(vaultAddress);
   const client = getRpcProvider(42161);
 
   // 1. Discover the vault's actual positions first.

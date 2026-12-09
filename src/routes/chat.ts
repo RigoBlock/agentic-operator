@@ -234,23 +234,19 @@ chat.post("/", async (c) => {
     }
 
     // ── Auth gate ──
-    // x402 payment = API access fee (external agents). Operator auth = vault authorization.
-    // operatorAuthVerified = operator signature verified by x402 middleware (skips payment).
+    // x402 payment is the API access fee; operator auth is vault authorization.
+    // A caller-supplied provider key pays for inference directly instead.
+    // Signatures and sessions never waive payment.
     //
     //   x402 + no operator auth              → manual mode (unsigned tx data)
     //   x402 + operator auth (owner)         → manual or delegated
-    //   operatorAuthVerified + owner         → manual or delegated
-    //   operatorAuthVerified + non-owner   → manual mode only (verified identity, but no
-    //                                          ownership of this vault; delegated/operator-only
-    //                                          tools are blocked downstream)
-    //   no x402, no operatorAuth             → 401
+    //   no x402 and no provider key          → 401
     //
     // Delegated execution and vault-tx tool execution ALWAYS require proven vault
     // ownership (operatorVerified).
-    const headerAuth = c.get("operatorAuth");
     const { operatorVerified, operatorAddress: verifiedOperatorAddress } = await authenticateChatOperator(c, body);
 
-    const hasVerifiedIdentity = operatorVerified || !!headerAuth || !!c.get("x402Paid");
+    const hasVerifiedIdentity = !!c.get("x402Paid") || !!body.aiApiKey;
     if (!hasVerifiedIdentity) {
       throw new AuthError("Wallet not connected. Connect your wallet and sign to authenticate.", 401);
     }

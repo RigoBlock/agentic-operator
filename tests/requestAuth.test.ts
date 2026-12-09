@@ -70,7 +70,7 @@ describe("request-level operator signature redemption", () => {
 
     expect(first.status).toBe(200);
     expect(first.headers.get("X-Session-Token")).toBeTruthy();
-    expect(first.headers.get("Set-Cookie")).toContain("HttpOnly");
+    expect(first.headers.get("Set-Cookie")).toBeNull();
 
     const second = await app.request("/privileged", {
       method: "POST",

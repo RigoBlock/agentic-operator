@@ -365,10 +365,6 @@ export async function verifyOperatorRequestAuth(
     timestamp: params.authTimestamp,
   });
   c.header("X-Session-Token", redemption.token);
-  c.header(
-    "Set-Cookie",
-    `rb_session=${redemption.token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_SEC}`,
-  );
 }
 
 /**

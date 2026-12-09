@@ -48,7 +48,7 @@ describe("agent discovery metadata", () => {
   });
 
   it("uses PUBLIC_ORIGIN for discovery and payment resource metadata", async () => {
-    const origin = "https://staging.trader.rigoblock.com";
+    const origin = "https://trader.staging.rigoblock.com";
     const env = { ...TEST_ENV, PUBLIC_ORIGIN: origin };
 
     const llms = await app.request("/llms.txt", undefined, env);
@@ -64,7 +64,7 @@ describe("agent discovery metadata", () => {
   });
 
   it("rewrites the static OpenAPI server and logo for the active environment", async () => {
-    const origin = "https://staging.trader.rigoblock.com";
+    const origin = "https://trader.staging.rigoblock.com";
     const document = {
       "x-logo": { url: "https://trader.rigoblock.com/favicon.ico" },
       servers: [{ url: "https://trader.rigoblock.com", description: "Production" }],

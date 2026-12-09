@@ -173,7 +173,11 @@ app.get("/api/vault", async (c) => {
     try {
       const info = await getVaultInfo(preferredChain, address as Address);
       return c.json({ ...info, chainId: preferredChain });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("not configured")) {
+        return c.json({ error: "Vault lookup unavailable", detail: sanitizeError(message) }, 503);
+      }
       // Not found on this chain — try all others in parallel
     }
 
@@ -190,6 +194,12 @@ app.get("/api/vault", async (c) => {
     const found = results.find((r) => r.status === "fulfilled");
     if (found && found.status === "fulfilled") {
       return c.json(found.value);
+    }
+    const configurationFailure = results.find((result) =>
+      result.status === "rejected" && String(result.reason).includes("not configured")
+    );
+    if (configurationFailure) {
+      return c.json({ error: "Vault lookup unavailable", detail: "RPC configuration is incomplete" }, 503);
     }
 
     return c.json({ error: "Not a valid Rigoblock vault on any supported chain" }, 404);

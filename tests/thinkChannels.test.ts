@@ -17,6 +17,14 @@ function environment(agentFetch = vi.fn(async (_request: Request) => Response.js
 }
 
 describe("Think channel routing", () => {
+  it("serves Telegram bot information", async () => {
+    const { env } = environment();
+    env.TELEGRAM_BOT_USERNAME = "RigoVibeBot";
+    const response = await app.request("/api/telegram/bot-info", {}, env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ username: "RigoVibeBot", url: "https://t.me/RigoVibeBot" });
+  });
+
   it("rejects unauthenticated browser agent connections", async () => {
     const { env } = environment();
     const response = await app.request("/agents/rigoblock-agent/chat:abc", {}, env);

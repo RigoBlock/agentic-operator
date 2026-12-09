@@ -286,8 +286,8 @@ yarn deploy:production      # explicit alias
 
 ### Staging
 
-The `staging` Preview belongs to the existing `agentic-operator` Worker and is
-available at `https://staging.trader.rigoblock.com`. It uses staging KV
+The `trader` Preview belongs to the existing `agentic-operator` Worker and is
+available at `https://trader.staging.rigoblock.com`. It uses staging KV
 and automatically isolated Durable Object storage. It enforces the same
 authentication and real x402 payments as production. Previews have no cron
 triggers, so staging cannot duplicate live production trades.
@@ -306,8 +306,8 @@ triggers, so staging cannot duplicate live production trades.
    done
    ```
 
-   For the already-created `staging` Preview, use `npx wrangler preview secret put
-   <KEY> --name staging` instead; later Base changes affect only new Previews.
+   For the already-created `trader` Preview, use `npx wrangler preview secret put
+   <KEY> --name trader` instead; later Base changes affect only new Previews.
    Optional features can use separate credentials or be omitted together with
    their corresponding functionality. Do not set `APP_ENV` on the Preview;
    leaving it unset keeps every production auth/payment check enabled.
@@ -316,14 +316,14 @@ triggers, so staging cannot duplicate live production trades.
 
    ```bash
    yarn deploy:staging
-   npx wrangler preview secret list --name staging
+   npx wrangler preview secret list --name trader
    ```
 
    The custom domain requires access to the `rigoblock.com` Cloudflare zone.
-   `trader.rigoblock.com` serves production and `<preview-name>.trader.rigoblock.com`
-   serves Previews; the
-   fallback `staging-agentic-operator.<account-subdomain>.workers.dev` URL is
-   also available.
+   `trader.rigoblock.com` is production-only and has Preview access disabled.
+   `staging.rigoblock.com` is Preview-only, so `<preview-name>.staging.rigoblock.com`
+   serves Previews without a `*.trader.rigoblock.com` wildcard. The fallback
+   `trader-agentic-operator.<account-subdomain>.workers.dev` URL is also available.
 
 3. Register the initial Telegram webhook through `/api/telegram/setup`. Previews
    do not run cron, so production strategy schedules are never started there.
@@ -333,12 +333,12 @@ triggers, so staging cannot duplicate live production trades.
 | Service | Staging setup |
 | --- | --- |
 | Cloudflare KV / Durable Objects | Staging KV is `agentic-operator-staging-KV` (`1de3d588f6c5465290886ba358bc6215`). It starts empty; do not copy production sessions, pairings, or pending operations into it. The staging Worker has an independent `PendingOperation` namespace. |
-| Public URLs / discovery | `PUBLIC_ORIGIN` is `https://staging.trader.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, OpenAPI servers, and Alchemy `Origin` headers use this value. |
-| Alchemy RPC | Prefer a dedicated staging key. If domain restrictions are enabled, whitelist `staging.trader.rigoblock.com` and the staging `workers.dev` hostname if that hostname will be used. Worker-to-provider calls use the configured `Origin`; browser-origin restrictions alone are not a substitute for credential isolation. |
+| Public URLs / discovery | `PUBLIC_ORIGIN` is `https://trader.staging.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, OpenAPI servers, and Alchemy `Origin` headers use this value. |
+| Alchemy RPC | Prefer a dedicated staging key. If domain restrictions are enabled, whitelist `trader.staging.rigoblock.com` and the staging `workers.dev` hostname if that hostname will be used. Worker-to-provider calls use the configured `Origin`; browser-origin restrictions alone are not a substitute for credential isolation. |
 | Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
 | Coinbase Developer Platform | Prefer a separate staging project for `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, and `CDP_WALLET_SECRET`. With the same project, deterministic agent/billing wallets can be shared with production. x402 settlement remains real USDC on Base; use small balances and decide whether accounting requires a separate staging recipient/facilitator project. |
 | Uniswap, 0x, CoinGecko | Use separate keys or explicitly share quota. Add the staging origin to each provider's allowlist if origin restrictions are enabled. |
-| Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`, pointed at `https://staging.trader.rigoblock.com/messengers/telegram/webhook`. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |
+| Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`, pointed at `https://trader.staging.rigoblock.com/messengers/telegram/webhook`. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |
 | Hyperliquid / GMX | These APIs normally need no origin allowlist change, but chain reads and writes are real. Use isolated test vaults and small amounts. |
 | Lighter Devnet | Set the three private endpoint secrets separately. A shared devnet reset also affects staging state; use a separate devnet if independent resets are required. Lighter does not use Alchemy sponsorship. |
 | Scheduled strategies / TWAP / NAV sync | Keep staging cron disabled until test vaults, delegation, billing, and notification behavior are verified. Enabling it runs the same strategy engine and can broadcast real transactions. |

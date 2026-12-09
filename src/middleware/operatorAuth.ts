@@ -2,8 +2,9 @@
  * Operator Authentication Middleware — auth ONLY, no payment effects.
  *
  * Establishes the verified operator identity for a request:
- *   1. Opaque session token (rb_session HttpOnly cookie or X-Session-Token
- *      header) minted by an earlier signature redemption.
+ *   1. Opaque X-Session-Token header minted by an earlier signature redemption.
+ *      Think WebSockets use the equivalent `session` query parameter because
+ *      browser WebSockets cannot set custom headers. Cookies are not credentials.
  *   2. EIP-191 operator signature headers (frontend's first request): verified
  *      and REDEEMED once for a session token (single-use; a captured signature
  *      is worthless after redemption). Rate-limited per address.
@@ -27,10 +28,6 @@ import {
   redeemSignatureForSession,
   mintSessionToken,
 } from "../services/auth.js";
-
-/** Cookie that carries the opaque session token (HttpOnly — JS/XSS cannot read it). */
-export const SESSION_COOKIE = "rb_session";
-const SESSION_TTL_SEC = 24 * 60 * 60;
 
 // ── Rate limiting (signature redemptions only — the one un-paid path) ──
 
@@ -106,19 +103,6 @@ function requestNetworkHash(
   return computeNetworkHash(deviceId, ua);
 }
 
-function parseCookieHeader(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq === -1) continue;
-    const name = part.slice(0, eq).trim();
-    if (!name) continue;
-    out[name] = decodeURIComponent(part.slice(eq + 1).trim());
-  }
-  return out;
-}
-
 export function createOperatorAuthMiddleware(): MiddlewareHandler<{ Bindings: Env; Variables: AppVariables }> {
   return async (c, next) => {
     if (!c.env.KV) {
@@ -150,23 +134,16 @@ export function createOperatorAuthMiddleware(): MiddlewareHandler<{ Bindings: En
       return;
     }
 
-    // ── 1. Existing session (cookie or header) — authenticates ANY route ──
-    const cookieToken = parseCookieHeader(c.req.header("cookie"))[SESSION_COOKIE];
+    // ── 1. Existing explicit session — authenticates ANY route ──
     const headerToken = c.req.header("x-session-token");
     const queryToken = new URL(c.req.url).pathname.startsWith("/agents/")
       ? new URL(c.req.url).searchParams.get("session")
       : null;
-    const sessionToken = cookieToken || headerToken || queryToken;
+    const sessionToken = headerToken || queryToken;
     if (sessionToken) {
       const netHash = requestNetworkHash(c);
       const sess = await verifySessionToken(c.env.KV, sessionToken, netHash);
-      if (sess) {
-        c.set("operatorAuthVerified", true);
-        c.set("operatorAuth", { address: sess.address, signature: "", timestamp: 0, viaSession: true });
-      } else if (headerToken || queryToken) {
-        // Explicitly presented token is invalid/expired/foreign — 401 so the
-        // frontend re-signs instead of silently degrading. (A stale cookie
-        // degrades to anonymous: the browser can't react to it.)
+      if (!sess) {
         return c.json(
           {
             error: "Session expired",
@@ -175,6 +152,8 @@ export function createOperatorAuthMiddleware(): MiddlewareHandler<{ Bindings: En
           401,
         );
       }
+      c.set("operatorAuthVerified", true);
+      c.set("operatorAuth", { address: sess.address, signature: "", timestamp: 0, viaSession: true });
       await next();
       return;
     }
@@ -240,12 +219,6 @@ export function createOperatorAuthMiddleware(): MiddlewareHandler<{ Bindings: En
         setRateLimitHeaders(c, rateLimit.remaining, rateLimit.resetAt);
         await next();
         c.header("X-Session-Token", redemption.token);
-        // HttpOnly cookie: subsequent requests authenticate without JS ever
-        // reading the token (XSS cannot exfiltrate it).
-        c.header(
-          "Set-Cookie",
-          `${SESSION_COOKIE}=${redemption.token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_SEC}`,
-        );
         return;
       }
     }

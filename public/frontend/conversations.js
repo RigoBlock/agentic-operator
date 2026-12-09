@@ -77,7 +77,10 @@ export async function restoreConversations() {
   try {
     const { conversations } = await request('/api/conversations');
     if (conversations.length === 0) {
-      return !!(await createConversation());
+      setCurrentConversationId(null);
+      window.dispatchEvent(new CustomEvent('rigoblock:conversation', { detail: null }));
+      renderOptions([]);
+      return false;
     }
     const saved = getSavedConversationId();
     const selected = conversations.find((conversation) => conversation.id === saved) || conversations[0];

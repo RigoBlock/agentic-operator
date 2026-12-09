@@ -12,6 +12,7 @@ import {
 } from "./state.js";
 
 import { fetchDelegationStatus, fetchAgentBalance } from "./api.js";
+import { ensureOperatorSession } from "./session.js";
 
 /* ================================================================
    Execution Mode — auto-detected from delegation status
@@ -63,7 +64,7 @@ export function syncExecutionMode() {
  */
 export async function fetchAllDelegationStatuses(vault) {
   try {
-    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&allChains=true`);
+    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&allChains=true`, { headers: apiHeaders() });
     if (!res.ok) return null;
     const data = await res.json();
     // Merge allChainsStatus into the existing delegationState
@@ -77,15 +78,25 @@ export async function fetchAllDelegationStatuses(vault) {
   }
 }
 
-export async function refreshDelegationStatus() {
+const statusRequests = new Map();
+
+export function refreshDelegationStatus() {
   const vault = vaultInput.value.trim();
   if (!vault || vault.length !== 42) {
     updateDelegationUI(null);
     return;
   }
+  const key = `${vault.toLowerCase()}:${currentChainId}`;
+  if (statusRequests.has(key)) return statusRequests.get(key);
+  const request = performRefreshDelegationStatus(vault).finally(() => statusRequests.delete(key));
+  statusRequests.set(key, request);
+  return request;
+}
 
+async function performRefreshDelegationStatus(vault) {
   try {
-    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`);
+    if (connectedAddress) await ensureOperatorSession();
+    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`, { headers: apiHeaders() });
     if (!res.ok) throw new Error('Failed to fetch');
     const statusJson = await res.json();
     ownershipByVault.set(ownershipKey(vault, currentChainId), statusJson.isOwner === true);
@@ -110,7 +121,7 @@ export async function refreshDelegationStatus() {
         });
         if (confirmRes.ok) {
           // Re-fetch with updated KV
-          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`);
+          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`, { headers: apiHeaders() });
           if (res2.ok) setDelegationState(await res2.json());
         }
       } catch { /* best-effort sync */ }

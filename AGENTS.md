@@ -285,13 +285,18 @@ limit/market orders, and cancellation.
 
 ## Deployment environments
 
-Production remains at `https://trader.rigoblock.com`. Staging is the `staging`
+Production remains at `https://trader.rigoblock.com`. Staging is the `trader`
 Preview of the same `agentic-operator` Worker, available at
-`https://staging.trader.rigoblock.com` after `yarn deploy:staging`. It uses a
+`https://trader.staging.rigoblock.com` after `yarn deploy:staging`. It uses a
 separate KV namespace, Durable Object storage, secrets, and `PUBLIC_ORIGIN`,
 not a second Worker. Staging enforces the same real x402 payments and
 transaction safety checks; it is not a free-payment environment. Its cron
 trigger is disabled to prevent duplicate live strategies.
+
+The Worker uses partial bundling for startup CPU safety: `build.command`
+prebundles the GMX SDK as `src/services/gmxSdkRuntime.js`, attached as an
+additional ES module and loaded only for GMX operations. Keep it out of the main
+startup bundle; do not remove the additional-module rule or its require shim.
 
 See the staging and integrated-service checklist in `README.md` before deploying
 or enabling Telegram, gas sponsorship, or scheduled transactions.

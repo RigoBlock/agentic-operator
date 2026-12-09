@@ -4,6 +4,7 @@ import agents from "agents/vite";
 
 export default defineConfig({
   plugins: [agents()],
+  publicDir: false,
   test: {
     globals: true,
     environment: "node",
@@ -24,8 +25,9 @@ export default defineConfig({
     },
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+      { find: /^\/frontend\//, replacement: `${path.resolve(__dirname, "./public/frontend")}/` },
+    ],
   },
 });

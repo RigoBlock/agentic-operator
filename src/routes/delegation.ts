@@ -31,7 +31,7 @@ import {
   getChainDelegatee,
   prepareRevocation,
 } from "../services/delegation.js";
-import { getAgentWalletInfo, syncAgentWallet, deleteAgentWallet } from "../services/agentWallet.js";
+import { getAgentWalletInfo, syncAgentWallet, createAgentWallet, deleteAgentWallet } from "../services/agentWallet.js";
 import { SUPPORTED_CHAINS } from "../config.js";
 import { checkAgentBalance, checkPendingTxStatus, executeStoredSimulation, formatOutcomesMarkdown } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
@@ -297,13 +297,31 @@ delegation.get("/status", async (c) => {
   }
 
   const config = await getDelegationConfig(c.env.KV, vaultAddress);
+  const operatorAuth = c.get("operatorAuth");
+  let isOwner = false;
+  if (operatorAuth?.address) {
+    try {
+      await verifyOperatorOwnership({
+        operatorAddress: operatorAuth.address,
+        vaultAddress: vaultAddress as Address,
+        preferredChainId: chainId || 1,
+      });
+      isOwner = true;
+    } catch {
+      // Anonymous/non-owner callers receive only public delegation state.
+    }
+  }
 
   // When verify=true OR allChains=true, sync the agent wallet address with CDP
-  // to detect credential rotation early.
+  // to detect credential rotation early. An authenticated owner can also restore
+  // the deterministic mapping in an empty Preview KV without copying production state.
   const needSync = verifyOnChain || allChains;
-  const syncResult = needSync
+  let syncResult = needSync
     ? await syncAgentWallet(c.env.KV, vaultAddress, c.env)
     : await getAgentWalletInfo(c.env.KV, vaultAddress);
+  if (!syncResult && isOwner && needSync) {
+    syncResult = await createAgentWallet(c.env.KV, vaultAddress, c.env);
+  }
 
   const walletInfo = syncResult
     ? { address: syncResult.address, delegatedChains: syncResult.delegatedChains }
@@ -386,21 +404,9 @@ delegation.get("/status", async (c) => {
   // authenticates operators through the pairing-code flow in
   // services/telegramPairing.ts.
   let telegramPaired = false;
-  let isOwner = false;
-  const operatorAuth = c.get("operatorAuth");
-  if (operatorAuth?.address) {
-    try {
-      await verifyOperatorOwnership({
-        operatorAddress: operatorAuth.address,
-        vaultAddress: vaultAddress as Address,
-        preferredChainId: chainId || 1,
-      });
-      isOwner = true;
-      const tgUserId = await getTelegramUserIdByAddress(c.env.KV, operatorAuth.address);
-      telegramPaired = !!tgUserId;
-    } catch {
-      // Not the vault owner (or ownership check failed) — stays false.
-    }
+  if (isOwner && operatorAuth?.address) {
+    const tgUserId = await getTelegramUserIdByAddress(c.env.KV, operatorAuth.address);
+    telegramPaired = !!tgUserId;
   }
 
   const delegatedChains = new Set<number>(walletInfo?.delegatedChains || []);
