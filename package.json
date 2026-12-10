@@ -32,7 +32,7 @@
     "@cloudflare/kumo": "^2.19.1",
     "@cloudflare/think": "^0.25.0",
     "@coinbase/x402": "^2.1.0",
-    "@gmx-io/sdk": "1.6.3",
+    "@gmx-io/sdk": "3.2.0",
     "@metamask/smart-accounts-kit": "^2.0.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@phosphor-icons/react": "^2.1.10",
