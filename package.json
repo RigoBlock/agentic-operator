@@ -33,7 +33,7 @@
     "@cloudflare/think": "^0.25.0",
     "@coinbase/x402": "^2.1.0",
     "@gmx-io/sdk": "1.6.3",
-    "@metamask/smart-accounts-kit": "^0.4.0-beta.1",
+    "@metamask/smart-accounts-kit": "^2.0.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@phosphor-icons/react": "^2.1.10",
     "@uniswap/sdk-core": "^7.12.2",
