@@ -2,8 +2,9 @@ import { describe, it, expect } from "vitest";
 import { app } from "../src/index.js";
 import { getProtectedRoutes } from "../src/middleware/x402.js";
 import { DEFAULT_TOOL_X402_PRICE } from "../src/llm/tools.js";
+import { createValidTestEnv } from "./testEnv.js";
 
-const TEST_ENV = { APP_ENV: "production" } as any;
+const TEST_ENV = createValidTestEnv({ APP_ENV: "production" });
 
 describe("agent discovery metadata", () => {
   it("derives x402 endpoint prices from the payment route registry", async () => {

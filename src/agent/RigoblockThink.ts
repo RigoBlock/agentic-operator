@@ -9,7 +9,6 @@ import telegramMessenger from "@cloudflare/think/messengers/telegram";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import type { Address } from "viem";
 import type {
-  ChatMessage,
   ChatResponse,
   Env,
   RequestContext,
@@ -17,11 +16,9 @@ import type {
   UnsignedTransaction,
 } from "../types.js";
 import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK, getToolX402Price } from "../llm/tools.js";
-import { buildSystemPrompt, detectDomains } from "../llm/prompts.js";
+import { buildSystemPrompt } from "../llm/prompts.js";
 import { getSkillSystemPrompt, getSkillTools } from "../skills/index.js";
-import { executeToolCall, VAULT_TX_TOOLS } from "../llm/client.js";
-import { sanitizeError } from "../config.js";
-import { decodeRevertData, getRevertDataFromError } from "../services/errorDecoder.js";
+import { invokeToolCall, toolErrorResult, VAULT_TX_TOOLS, type ToolResult } from "../llm/client.js";
 import { prepareTransaction } from "../services/transactionPrepare.js";
 import {
   settleInternalX402Payment,
@@ -47,7 +44,7 @@ import { recordConversationTitle, recordConversationTurn } from "../routes/conve
 import { isVaultOwner } from "../services/vault.js";
 import { finalizeChatResponse } from "../services/chatExecution.js";
 
-const DEFAULT_MODEL = "moonshotai/kimi-k3.1-pro-highspeed";
+const DEFAULT_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 const ZERO_VAULT = "0x0000000000000000000000000000000000000000";
 
 interface TurnConfiguration {
@@ -63,6 +60,8 @@ interface TurnConfiguration {
 interface TurnArtifacts {
   transactions: UnsignedTransaction[];
   toolCalls: ToolCallResult[];
+  toolFingerprints: Set<string>;
+  toolResults: Map<string, unknown>;
   chainSwitch?: number;
   suggestions?: string[];
   metadata?: Record<string, unknown>;
@@ -70,7 +69,7 @@ interface TurnArtifacts {
   modelsUsed: Set<string>;
 }
 
-interface TurnMetadata extends Omit<TurnArtifacts, "modelsUsed"> {
+interface TurnMetadata extends Omit<TurnArtifacts, "modelsUsed" | "toolFingerprints" | "toolResults"> {
   requestId: string;
   context: RequestContext;
   internalPayment: boolean;
@@ -97,8 +96,7 @@ function textFromParts(parts: Array<{ type: string }>): string {
   return parts
     .filter((part): part is { type: "text"; text: string } => part.type === "text")
     .map((part) => part.text)
-    .join("")
-    .trim();
+    .join("");
 }
 
 function turnMetadata(message: UIMessage): TurnMetadata | null {
@@ -115,10 +113,12 @@ function normalizeUsage(usage: unknown): TurnMetadata["usage"] {
     inputTokens?: number | { total?: number; cacheRead?: number };
     outputTokens?: number | { total?: number };
     cachedInputTokens?: number;
+    inputTokenDetails?: { cacheReadTokens?: number };
   };
   return {
     inputTokens: typeof value.inputTokens === "number" ? value.inputTokens : value.inputTokens?.total ?? 0,
     cachedInputTokens: value.cachedInputTokens
+      ?? value.inputTokenDetails?.cacheReadTokens
       ?? (typeof value.inputTokens === "object" ? value.inputTokens.cacheRead ?? 0 : 0),
     outputTokens: typeof value.outputTokens === "number" ? value.outputTokens : value.outputTokens?.total ?? 0,
   };
@@ -131,7 +131,10 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   override resolveModel(model = this.getModel()): LanguageModel {
     if (typeof model !== "string") return model;
     this.cloudflareAI ??= createAI({ binding: this.getAIBinding() });
-    return this.cloudflareAI(model as CloudflareLanguageModelId);
+    return this.cloudflareAI(
+      model as CloudflareLanguageModelId,
+      model.startsWith("@cf/") ? { reasoningEffort: null } : undefined,
+    );
   }
 
   async setOperator(operatorAddress: string): Promise<void> {
@@ -143,7 +146,7 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   }
 
   getSystemPrompt(): string {
-    return `${buildSystemPrompt(new Set(["swap", "vault"]), getSkillSystemPrompt() || undefined)}\n\n${RUNTIME_CONTEXT_PACK}`;
+    return `${buildSystemPrompt(getSkillSystemPrompt() || undefined)}\n\n${RUNTIME_CONTEXT_PACK}`;
   }
 
   getMessengers(): ThinkMessengers {
@@ -264,13 +267,12 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig> {
     const configuration = await this.resolveConfiguration(ctx);
     const requestId = ctx.requestId || crypto.randomUUID();
-    const inputMessages = ctx.messages.map((message) => ({
-      role: message.role as ChatMessage["role"],
-      content: textFromModelContent(message.content),
-    }));
+    const firstUserContent = ctx.messages.find((message) => message.role === "user")?.content;
     const artifacts: TurnArtifacts = {
       transactions: [],
       toolCalls: [],
+      toolFingerprints: new Set<string>(),
+      toolResults: new Map<string, unknown>(),
       modelsUsed: new Set<string>(),
     };
     await this.preflightBilling(configuration, requestId);
@@ -279,11 +281,10 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
       this.env,
       configuration.context.operatorAddress,
       conversationId,
-      inputMessages.find((message) => message.role === "user")?.content || "",
+      textFromModelContent(firstUserContent),
     );
 
     const { context } = configuration;
-    const domains = detectDomains(inputMessages);
     const contextDocs = (context.contextDocs || [])
       .filter((doc) => typeof doc === "string" && doc.trim())
       .slice(0, 6)
@@ -292,7 +293,7 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     const vaultLine = context.vaultAddress.toLowerCase() === ZERO_VAULT
       ? "Vault address: none (pool deployment is allowed only on explicit request)"
       : `Vault address: ${context.vaultAddress}`;
-    const system = `${buildSystemPrompt(domains, getSkillSystemPrompt() || undefined)}
+    const system = `${this.getSystemPrompt()}
 
 ${RUNTIME_CONTEXT_PACK}
 
@@ -312,9 +313,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       maxSteps: 8,
       messageMetadata: ({ part }) => {
         if (part.type !== "finish") return undefined;
+        const { modelsUsed, toolFingerprints: _toolFingerprints, toolResults: _toolResults, ...turnArtifacts } = artifacts;
         return {
           rigoblock: {
-            ...artifacts,
+            ...turnArtifacts,
             requestId,
             context: { ...context, aiApiKey: undefined },
             internalPayment: !!configuration.internalPayment,
@@ -322,7 +324,7 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
             userProvider: !!configuration.aiApiKey,
             confirmExecution: configuration.confirmExecution,
             finalModel: configuration.aiModel || DEFAULT_MODEL,
-            modelsUsed: [...artifacts.modelsUsed],
+            modelsUsed: [...modelsUsed],
             usage: normalizeUsage(part.totalUsage),
           } satisfies TurnMetadata,
         };
@@ -330,7 +332,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     };
   }
 
-  private rigoblockTools(configuration: TurnConfiguration, artifacts: TurnArtifacts): ToolSet {
+  private rigoblockTools(
+    configuration: TurnConfiguration,
+    artifacts: TurnArtifacts,
+  ): ToolSet {
     const definitions = [...AGENT_TOOL_DEFINITIONS, ...getSkillTools()];
     return Object.fromEntries(definitions.map((definition) => {
       const name = definition.function.name;
@@ -348,7 +353,21 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     name: string,
     args: Record<string, unknown>,
   ) {
+    const fingerprint = `${name}:${JSON.stringify(args)}`;
+    if (artifacts.toolFingerprints.has(fingerprint)) return artifacts.toolResults.get(fingerprint);
+    artifacts.toolFingerprints.add(fingerprint);
     const { context } = configuration;
+    const fail = (result: ToolResult) => {
+      artifacts.toolCalls.push({
+        name,
+        arguments: args,
+        result: result.message,
+        error: true,
+        metadata: { ...result.metadata, error: result.error },
+      });
+      artifacts.toolResults.set(fingerprint, result);
+      return result;
+    };
     try {
       if (context.isBrowserRequest && VAULT_TX_TOOLS.has(name)) {
         const owner = await isVaultOwner(context.chainId, context.vaultAddress, context.operatorAddress!);
@@ -364,7 +383,8 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
         );
         toolPayment = await verifyInternalX402Payment(this.env, "POST", `/api/tools?toolName=${name}`, paymentSignature);
       }
-      const result = await executeToolCall(this.env, context, name, args);
+      const result = await invokeToolCall(this.env, context, name, args);
+      if (result.error) return fail(result);
       let message = result.message;
       if (result.transaction) {
         const { tx, warning } = await prepareTransaction(this.env, context, result.transaction);
@@ -398,19 +418,16 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
         error: false,
         metadata: result.metadata,
       });
-      return {
+      const output = {
         message,
         chainSwitch: result.chainSwitch,
         suggestions: result.suggestions,
         metadata: result.metadata,
-        selfContained: result.selfContained,
       };
+      artifacts.toolResults.set(fingerprint, output);
+      return output;
     } catch (error) {
-      const revertData = getRevertDataFromError(error);
-      const decoded = revertData ? decodeRevertData(revertData) : null;
-      const message = `Error: ${decoded || sanitizeError(error instanceof Error ? error.message : String(error))}`;
-      artifacts.toolCalls.push({ name, arguments: args, result: message, error: true });
-      return { message, error: true };
+      return fail(toolErrorResult(error));
     }
   }
 
@@ -428,18 +445,22 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     const settlementKey = `settlement:${result.requestId}`;
     if (await this.ctx.storage.kv.get(settlementKey)) return;
     await this.ctx.storage.kv.put(settlementKey, "settling");
-    const inputMessages = (await this.getMessages()).map((message) => ({
-      role: message.role as ChatMessage["role"],
-      content: textFromParts(message.parts),
-    }));
-    const amount = estimateInferenceCost(inputMessages, {
-      reply: textFromParts(result.message.parts),
-      toolCalls: metadata.toolCalls,
-      modelsUsed: metadata.modelsUsed,
-      finalModel: metadata.finalModel,
-      usage: metadata.usage,
-    }, !metadata.userProvider);
     const budgetOperator = await this.ctx.storage.kv.get<string>(`budget:${result.requestId}`);
+    let amount: string;
+    try {
+      amount = estimateInferenceCost({
+        reply: textFromParts(result.message.parts),
+        toolCalls: metadata.toolCalls,
+        modelsUsed: metadata.modelsUsed,
+        finalModel: metadata.finalModel,
+        usage: metadata.usage,
+      }, !metadata.userProvider);
+    } catch (error) {
+      if (budgetOperator) await releaseInferenceBudget(this.env, budgetOperator).catch(() => {});
+      await this.ctx.storage.kv.delete(`budget:${result.requestId}`);
+      await this.ctx.storage.kv.delete(settlementKey);
+      throw error;
+    }
     if (budgetOperator) {
       await settleInferenceBudget(this.env, budgetOperator, priceToAmount(amount));
       await this.ctx.storage.kv.delete(`budget:${result.requestId}`);

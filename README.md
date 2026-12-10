@@ -14,7 +14,7 @@ Telegram Bot      ───┤            ┌───────────�
                      ├──►  POST   │  Hono App                 │          Rigoblock Vault
 External AI Agent ───┘   /api/… │  ├── x402 Payment Gate     │           (Smart Pool)
   (x402 payer)                    │  ├── Operator Auth (EIP-191)│             │
-                                  │  ├── Cloudflare AI (Kimi K3.1 Pro Highspeed) │          │
+                                  │  ├── Cloudflare AI (DeepSeek V4.1 Flash) │          │
                                   │  │   ├── get_swap_quote    │             │
                                   │  │   ├── build_vault_swap  │             │
                                   │  │   ├── get_positions     │             │
@@ -267,15 +267,20 @@ yarn dev                         # → http://localhost:8787
 ```bash
 npx wrangler secret put UNISWAP_API_KEY
 npx wrangler secret put ALCHEMY_API_KEY
-npx wrangler secret put ZEROX_API_KEY             # optional
-npx wrangler secret put ALCHEMY_GAS_POLICY_ID     # optional, for gas sponsorship
+npx wrangler secret put ZEROX_API_KEY
+npx wrangler secret put ALCHEMY_GAS_POLICY_ID
 npx wrangler secret put TELEGRAM_BOT_TOKEN        # optional, for Telegram bot
 npx wrangler secret put CDP_API_KEY_ID            # CDP Server Wallet
 npx wrangler secret put CDP_API_KEY_SECRET        # CDP Server Wallet
 npx wrangler secret put CDP_WALLET_SECRET         # CDP Server Wallet signing
 ```
 
-> **Note:** the default LLM is Kimi K3.1 Pro Highspeed, served directly by the Cloudflare AI binding (no API key needed); `OPENAI_API_KEY` is an optional fallback. Set `aiApiKey` + `aiModel` per-request to use OpenAI, Anthropic, or any OpenAI-compatible provider.
+Required deployment configuration is validated before every route. Missing or blank
+secrets, bindings, or `PUBLIC_ORIGIN` return a visible `503` listing the missing names;
+the Worker does not silently degrade or substitute production configuration in Preview.
+`PUBLIC_ORIGIN` is declared explicitly in both `[vars]` and `[previews.vars]`.
+
+> **Note:** the default LLM is DeepSeek V4.1 Flash, served directly by the Cloudflare AI binding (no API key needed); `OPENAI_API_KEY` is an optional fallback. Set `aiApiKey` + `aiModel` per-request to use OpenAI, Anthropic, or any OpenAI-compatible provider.
 
 ### Deploy
 
@@ -333,8 +338,8 @@ triggers, so staging cannot duplicate live production trades.
 | Service | Staging setup |
 | --- | --- |
 | Cloudflare KV / Durable Objects | Staging KV is `agentic-operator-staging-KV` (`1de3d588f6c5465290886ba358bc6215`). It starts empty; do not copy production sessions, pairings, or pending operations into it. The staging Worker has an independent `PendingOperation` namespace. |
-| Public URLs / discovery | `PUBLIC_ORIGIN` is `https://trader.staging.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, OpenAPI servers, and Alchemy `Origin` headers use this value. |
-| Alchemy RPC | Prefer a dedicated staging key. If domain restrictions are enabled, whitelist `trader.staging.rigoblock.com` and the staging `workers.dev` hostname if that hostname will be used. Worker-to-provider calls use the configured `Origin`; browser-origin restrictions alone are not a substitute for credential isolation. |
+| Public URLs / discovery | `PUBLIC_ORIGIN` is `https://trader.staging.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, and OpenAPI servers use this value. |
+| Alchemy RPC | Prefer a dedicated staging key. Worker-to-Alchemy calls use the current environment's `PUBLIC_ORIGIN`. If domain restrictions are enabled, allowlist `https://trader.staging.rigoblock.com` for Preview and `https://trader.rigoblock.com` for production. |
 | Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
 | Coinbase Developer Platform | Prefer a separate staging project for `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, and `CDP_WALLET_SECRET`. With the same project, deterministic agent/billing wallets can be shared with production. x402 settlement remains real USDC on Base; use small balances and decide whether accounting requires a separate staging recipient/facilitator project. |
 | Uniswap, 0x, CoinGecko | Use separate keys or explicitly share quota. Add the staging origin to each provider's allowlist if origin restrictions are enabled. |
@@ -353,7 +358,7 @@ with local `.dev.vars` secrets. Local escape hatches still require
 
 ### AI / LLM Behaviour
 - **The agent can hallucinate.** Like any LLM-based system, the agent may produce incorrect token addresses, amounts, or transaction descriptions.
-- **Different AI models give different results.** The default model is Kimi K3.1 Pro Highspeed (via Cloudflare AI). Switching to GPT-4, Claude Sonnet, or other models via `aiApiKey` / `aiModel` in the API request will change the agent's behaviour, tool-calling accuracy, and output quality.
+- **Different AI models give different results.** The default model is DeepSeek V4.1 Flash (via Cloudflare AI). Switching to GPT-4, Claude Sonnet, or other models via `aiApiKey` / `aiModel` in the API request will change the agent's behaviour, tool-calling accuracy, and output quality.
 - **Agent plans still require deterministic execution.** Think can coordinate multiple tools, but recurring and multi-step production workflows should use deterministic handlers and stored-operation confirmations rather than relying on an LLM to reconstruct a plan on every wake-up.
 
 ### Execution & Safety

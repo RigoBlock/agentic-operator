@@ -16,9 +16,10 @@ type = "ESModule"
 globs = ["**/gmxSdkRuntime.js"]
 
 [vars]
+PUBLIC_ORIGIN = "https://trader.rigoblock.com"
 
 # Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
-# (default: moonshotai/kimi-k3.1-pro-highspeed) through agents/models/ai-sdk.
+# (default: @cf/deepseek-ai/deepseek-v4.1-flash-1017) through agents/models/ai-sdk.
 # Bindings don't require an API token.
 [ai]
 binding = "AI"
@@ -98,8 +99,8 @@ enabled = false
 previews_enabled = true
 
 # ── CPU time limit ─────────────────────────────────────────────────────
-# DeepSeek reasoning takes 15-20s of active CPU, plus Llama tool pass.
-# 2-minute CPU budget matches the client-side AbortController timeout.
+# The CPU budget covers model orchestration and tool preparation; provider wait
+# time is not billed as active Worker CPU time.
 # Note: CPU time only counts active JS execution — waiting on fetch()/AI
 # subrequests is wall time (unlimited for HTTP requests while client connected).
 [limits]

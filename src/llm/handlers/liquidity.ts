@@ -42,7 +42,6 @@ export async function handle_get_pool_info(
         ? `No active Uniswap v4 pool matching ${requestedPoolId} found for this vault on ${chainName}. `
           + `If the pool exists but is not held by the vault, provide the full pool key directly to initialize_pool or add_liquidity.`
         : `No active Uniswap v4 pools found for this vault on ${chainName}.`,
-      selfContained: true,
     };
   }
 
@@ -67,7 +66,7 @@ export async function handle_get_pool_info(
     ...pools.flatMap((p, i) => (i > 0 ? ["", formatPool(p)] : [formatPool(p)])),
   ].join("\n");
 
-  return { message, selfContained: true };
+  return { message };
 
 }
 
@@ -260,7 +259,6 @@ export async function handle_get_lp_positions(
     return {
       message: `No Uniswap v4 LP positions found for this vault on ${chainName} (0 token IDs returned by vault).\nIf you believe positions exist, verify the vault address and chain, then try again.`,
       chainSwitch: chainSwitched,
-      selfContained: true,
     };
   }
 
@@ -317,7 +315,6 @@ export async function handle_get_lp_positions(
   return {
     message,
     chainSwitch: chainSwitched,
-    selfContained: true,
   };
 
 }

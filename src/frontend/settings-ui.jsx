@@ -31,7 +31,7 @@ function AiSettings() {
   const [provider, setProvider] = useState(() => getAiSettings().provider);
   const [providerOpen, setProviderOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  const [model, setModel] = useState(() => getAiSettings().model);
+  const [model, setModel] = useState(() => getAiSettings().model || AI_MODELS.server[0].id);
   const models = AI_MODELS[provider] || [];
   return <>
     <Select
@@ -41,7 +41,7 @@ function AiSettings() {
       open={providerOpen}
       onOpenChange={setProviderOpen}
       renderValue={(value) => ({
-        server: 'Kimi K3.1 Pro Highspeed',
+        server: 'Cloudflare AI',
         openrouter: 'OpenRouter',
         anthropic: 'Anthropic',
         openai: 'OpenAI',
@@ -53,31 +53,29 @@ function AiSettings() {
         setModel(getAiSettings().model);
       }}
     >
-      <Select.Option value="server">Kimi K3.1 Pro Highspeed</Select.Option>
+      <Select.Option value="server">Cloudflare AI</Select.Option>
       <Select.Option value="openrouter">OpenRouter</Select.Option>
       <Select.Option value="anthropic">Anthropic</Select.Option>
       <Select.Option value="openai">OpenAI</Select.Option>
     </Select>
-    {provider !== 'server' && <>
-      <div id="ai-key-row">
-        <Input
-          id="ai-api-key"
-          label="API Key"
-          type="password"
-          defaultValue={getAiSettings().apiKey}
-          onChange={(event) => setAiSetting('apiKey', event.currentTarget.value)}
-        />
-      </div>
-      <div id="ai-model-row">
-        <Select id="ai-model" label="Model" value={model} open={modelOpen} onOpenChange={setModelOpen} renderValue={(value) => models.find((item) => item.id === value)?.name || value} onValueChange={(value) => {
-          setModelOpen(false);
-          setModel(value);
-          setAiSetting('model', value);
-        }}>
-          {models.map((item) => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}
-        </Select>
-      </div>
-    </>}
+    {provider !== 'server' && <div id="ai-key-row">
+      <Input
+        id="ai-api-key"
+        label="API Key"
+        type="password"
+        defaultValue={getAiSettings().apiKey}
+        onChange={(event) => setAiSetting('apiKey', event.currentTarget.value)}
+      />
+    </div>}
+    <div id="ai-model-row">
+      <Select id="ai-model" label="Model" value={model} open={modelOpen} onOpenChange={setModelOpen} renderValue={(value) => models.find((item) => item.id === value)?.name || value} onValueChange={(value) => {
+        setModelOpen(false);
+        setModel(value);
+        setAiSetting('model', value);
+      }}>
+        {models.map((item) => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}
+      </Select>
+    </div>
     {provider === 'server' && <div className="inference-limit-field">
       <Input
       id="inference-daily-limit"

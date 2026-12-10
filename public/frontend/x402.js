@@ -55,7 +55,10 @@ const LOW_BALANCE_USDC = 0.5;
 // skip the predictable 402 round-trip when we already know the deposit is empty.
 let cachedBalanceUSDC = null;
 export function noteBalance(balanceUSDC) {
-  if (balanceUSDC !== undefined && balanceUSDC !== null) cachedBalanceUSDC = Number(balanceUSDC);
+  if (balanceUSDC !== undefined && balanceUSDC !== null) {
+    cachedBalanceUSDC = Number(balanceUSDC);
+    window.dispatchEvent(new CustomEvent('rigoblock:billing-balance', { detail: { balanceUSDC: cachedBalanceUSDC } }));
+  }
 }
 
 /** Fresh balance straight from the billing status endpoint. */

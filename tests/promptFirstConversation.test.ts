@@ -8,12 +8,14 @@ import { describe, expect, it, vi } from "vitest";
 
 const createConversation = vi.hoisted(() => vi.fn());
 const sendMessage = vi.hoisted(() => vi.fn());
+const ensureChatCredits = vi.hoisted(() => vi.fn(async () => true));
+const useAgentChat = vi.hoisted(() => vi.fn());
 
 vi.mock("agents/react", () => ({
   useAgent: () => ({ connectionError: null, call: vi.fn(), close: vi.fn() }),
 }));
 vi.mock("@cloudflare/think/react", () => ({
-  useAgentChat: () => ({ messages: [], isStreaming: false, sendMessage, stop: vi.fn() }),
+  useAgentChat: useAgentChat.mockReturnValue({ messages: [], isStreaming: false, sendMessage, stop: vi.fn() }),
 }));
 vi.mock("../src/frontend/conversations-ui.jsx", () => ({ ConversationSidebar: () => null }));
 vi.mock("/frontend/conversations.js", () => ({ createConversation }));
@@ -41,6 +43,7 @@ vi.mock("/frontend/settings.js", () => ({
 }));
 vi.mock("/frontend/wallet.js", () => ({ openWalletPicker: vi.fn() }));
 vi.mock("/frontend/session.js", () => ({ ensureOperatorSession: vi.fn(async () => {}) }));
+vi.mock("/frontend/payment-ui.js", () => ({ ensureChatCredits }));
 vi.mock("/frontend/chat-transactions.js", () => ({ handleChatResponse: vi.fn() }));
 
 describe("prompt-first conversation creation", () => {
@@ -62,7 +65,9 @@ describe("prompt-first conversation creation", () => {
     await act(async () => {
       window.dispatchEvent(new Event("rigoblock:send"));
     });
+    await act(async () => {});
 
+    expect(ensureChatCredits).toHaveBeenCalledTimes(2);
     expect(createConversation).toHaveBeenCalledOnce();
     expect(createConversation).toHaveBeenCalledWith({ title: "test new chat" });
     expect(sendMessage).toHaveBeenCalledWith({ text: "test new chat" });

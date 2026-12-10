@@ -11,7 +11,7 @@
 
 import { Hono } from "hono";
 import type { Env, AppVariables, RequestContext, ExecutionMode, UnsignedTransaction } from "../types.js";
-import { executeToolCall, TOOL_NAME_ALIASES, OPERATOR_VERIFIED_TOOLS } from "../llm/client.js";
+import { invokeToolCall, toolErrorResult, TOOL_NAME_ALIASES, OPERATOR_VERIFIED_TOOLS } from "../llm/client.js";
 import {
   executeStoredSimulation,
   formatOutcomesMarkdown,
@@ -21,7 +21,6 @@ import { runTransactionFlow } from "../services/transactionFlow.js";
 import { TOOL_DEFINITIONS as BASE_TOOL_DEFINITIONS, getToolX402Price } from "../llm/tools.js";
 import { getSkillTools } from "../skills/index.js";
 import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
-import { sanitizeError } from "../config.js";
 import type { Address } from "viem";
 
 const tools = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -253,7 +252,15 @@ tools.post("/", async (c) => {
     };
 
     const canonicalName = TOOL_NAME_ALIASES[toolName] ?? toolName;
-    const result = await executeToolCall(c.env, ctx, toolName, body.arguments);
+    const result = await invokeToolCall(c.env, ctx, toolName, body.arguments);
+    if (result.error) {
+      return c.json({
+        tool: canonicalName,
+        message: result.message,
+        error: result.message,
+        code: result.error.code,
+      }, result.error.status as 400 | 401 | 403 | 500);
+    }
 
     // Finalize any produced transaction (gas + NAV shield) before returning or executing.
     if (result.transaction) {
@@ -308,12 +315,13 @@ tools.post("/", async (c) => {
       executionResult: result.executionResult,
     });
   } catch (err) {
-    if (err instanceof AuthError) {
-      return c.json({ error: err.message }, err.status as 401 | 403);
-    }
     console.error(`[tools] Error:`, err);
-    const message = sanitizeError(err instanceof Error ? err.message : "Internal error");
-    return c.json({ error: message }, 500);
+    const result = toolErrorResult(err);
+    return c.json({
+      message: result.message,
+      error: result.message,
+      code: result.error!.code,
+    }, result.error!.status as 400 | 401 | 403 | 500);
   }
 });
 

@@ -26,7 +26,8 @@ export interface PendingSimulation {
 
 type PendingOperationRequest =
   | { action: "store"; record: PendingSimulation }
-  | { action: "consume" };
+  | { action: "consume" }
+  | { action: "cancel" };
 
 export const PENDING_OPERATION_TTL_MS = 5 * 60 * 1000;
 
@@ -41,6 +42,11 @@ export class PendingOperation implements DurableObject {
         await this.state.storage.setAlarm(Date.now() + PENDING_OPERATION_TTL_MS);
       });
       return Response.json({ operationId: input.record.operationId });
+    }
+
+    if (input.action === "cancel") {
+      await this.state.blockConcurrencyWhile(() => this.state.storage.delete("record"));
+      return Response.json({ ok: true });
     }
 
     const record = await this.state.blockConcurrencyWhile(async () => {
@@ -84,4 +90,14 @@ export async function consumePendingOperation(
     body: JSON.stringify({ action: "consume" } satisfies PendingOperationRequest),
   }));
   return response.json<PendingSimulation | null>();
+}
+
+export async function cancelPendingOperation(
+  env: Env,
+  operationId: string,
+): Promise<void> {
+  await stub(env, operationId).fetch(new Request("https://pending-operation/cancel", {
+    method: "POST",
+    body: JSON.stringify({ action: "cancel" } satisfies PendingOperationRequest),
+  }));
 }

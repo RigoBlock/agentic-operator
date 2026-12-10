@@ -14,7 +14,14 @@ import { appendMessage } from './chat-ui.js';
 const AI_SETTINGS_KEY = 'rigoblock_ai_settings';
 let aiSettings = loadAiSettings();
 
+const DEFAULT_SERVER_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 const AI_MODELS = {
+  server: [
+    { id: DEFAULT_SERVER_MODEL, name: 'DeepSeek V4.1 Flash (Cloudflare AI)' },
+    { id: '@cf/openai/gpt-oss-20b', name: 'GPT OSS 20B (Cloudflare AI)' },
+    { id: '@cf/zai-org/glm-4.7-flash', name: 'GLM 4.7 Flash (Cloudflare AI)' },
+    { id: 'moonshotai/kimi-k3.1-pro-highspeed', name: 'Kimi K3.1 Pro Highspeed (Cloudflare AI)' },
+  ],
   openrouter: [
     { id: 'anthropic/claude-opus-4', name: 'Claude Opus 4 (best reasoning)' },
     { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4 (recommended)' },
@@ -77,7 +84,7 @@ function onAiProviderChange(providerOverride) {
   const provider = providerOverride || document.getElementById('ai-provider').value;
   aiSettings.provider = provider;
   const showCustom = provider !== 'server';
-  // Routing mode removed -- Kimi K3.1 Pro Highspeed is the fixed default
+  // Cloudflare-hosted inference uses the selected catalog model.
   document.getElementById('ai-key-row').style.display = showCustom ? '' : 'none';
   document.getElementById('ai-model-row').style.display = showCustom ? '' : 'none';
   if (showCustom) {
@@ -116,11 +123,10 @@ const modelSel = document.getElementById('ai-model');
 if (modelSel) {
   modelSel.addEventListener('change', () => { aiSettings.model = modelSel.value; saveAiSettings(); });
 }
-// Routing mode removed -- Kimi K3.1 Pro Highspeed is the fixed default
 
 function getAiRequestParams() {
   if (aiSettings.provider === 'server') {
-    return {};
+    return { aiModel: aiSettings.model || DEFAULT_SERVER_MODEL };
   }
   if (!aiSettings.apiKey) return {};
   return {
@@ -657,7 +663,6 @@ function toggleTestnet(value) {
   const on = typeof value === 'boolean' ? value : document.getElementById('testnet-toggle').checked;
   localStorage.setItem('rigoblock_testnet', on);
   setCurrentChainId(on ? DEFAULT_TESTNET_CHAIN_ID : 1);
-  window.updateChainDisplay();
   window.applyTestnetState(on);
   window.refreshDelegationStatus();
 }
@@ -669,11 +674,6 @@ function applyTestnetState(on) {
     label.textContent = on ? 'Testnet' : 'Mainnet';
     label.style.color = on ? 'var(--warn)' : 'var(--success)';
   }
-}
-
-function updateChainDisplay() {
-  const el = document.getElementById('chain-display');
-  if (el) el.textContent = CHAIN_NAMES[currentChainId] || 'Chain ' + currentChainId;
 }
 
 export {
@@ -691,7 +691,7 @@ export {
   getNavShieldPct, onNavShieldThresholdChange, resetNavShieldThreshold, disableNavShieldThreshold, toggleNavShieldThreshold,
   updateNavShieldUiState, isNavShieldDisabled,
   startShieldTimer, restoreTradeSettings,
-  toggleTestnet, applyTestnetState, updateChainDisplay,
+  toggleTestnet, applyTestnetState,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams, getAiSettings, setAiSetting,
   getInferenceDailyLimit, onInferenceLimitChange,

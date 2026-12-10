@@ -12,6 +12,12 @@ describe("delegated confirmation wiring", () => {
     expect(delegatedSource).toContain("operationId,");
   });
 
+  it("cancels the stored operation on the server instead of only hiding the card", () => {
+    expect(delegatedSource).toContain('method: \'DELETE\'');
+    expect(delegatedSource).toContain('/api/delegation/operation/${encodeURIComponent(operationId)}');
+    expect(delegatedSource).toContain('Cancellation failed:');
+  });
+
   it("passes the response operation ID to single and multi-transaction cards", () => {
     expect(chatTransactionSource).toContain("showDelegatedConfirmation(data.transaction, null, data.operationId)");
     expect(chatTransactionSource).toContain("showMultiDelegatedConfirmation(transactions, null, data.operationId)");

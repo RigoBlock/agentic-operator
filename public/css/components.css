@@ -60,6 +60,11 @@
       background: rgba(35,134,54,0.1); color: var(--success);
       border-color: rgba(35,134,54,0.2);
     }
+    #billing-balance.warning { color: var(--warn); }
+    .chain-chip.unavailable {
+      background: rgba(170, 119, 0, 0.08); color: var(--warn);
+      border-color: rgba(170, 119, 0, 0.2);
+    }
     .chain-chip .cc-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
     /* Chain checkbox grid in delegation modal */
     .chain-checkbox-grid {

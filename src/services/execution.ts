@@ -139,9 +139,15 @@ export async function executeViaDelegation(
   // agent EOA means direct broadcast — the EOA path is only chosen at prepare
   // time when sponsored is OFF or no sca address is stored yet.
   // On every other chain the sponsored flag selects the path as before.
-  const useSponsored = tx.chainId === 999
-    ? isScaSender
-    : effectiveSponsored && !!env.ALCHEMY_GAS_POLICY_ID;
+  const requiresSponsored = tx.chainId === 999 ? isScaSender : effectiveSponsored;
+  if (requiresSponsored && !env.ALCHEMY_GAS_POLICY_ID) {
+    throw new ExecutionError(
+      "Sponsored gas is enabled for this vault, but ALCHEMY_GAS_POLICY_ID is not configured for this deployment.",
+      "SPONSORED_CONFIG_MISSING",
+      true,
+    );
+  }
+  const useSponsored = requiresSponsored && !!env.ALCHEMY_GAS_POLICY_ID;
 
   let result: ExecutionResult;
 

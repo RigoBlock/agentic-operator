@@ -20,7 +20,7 @@ billed by actual processing cost; quote/tool endpoints use `exact` pricing.
 | `/api/delegation/execute` | POST | $0.002706 | Execute a reviewed stored operation; no LLM or rebuild |
 
 Chat charges cover the whole HTTP request, not each internal tool call. Think requests use
-reported token usage, with the character-based estimate only when the provider omits usage.
+reported token usage; requests without provider usage fail rather than guessing a character-based price.
 Direct tool prices are selected from `toolName` (special prices include quote $0.0020,
 oracle $0.0023, deployment $0.0026). Every registered base/skill tool has a unique price in
 one-micro-USDC increments, while unregistered future tools use the fallback. One chat request
@@ -159,7 +159,9 @@ and append `priceFeedExists`, `deltaBps`, and `oracleAmount`. The 0x route accep
 ### Tool catalog and invocation
 
 `GET /api/tools` returns names, descriptions, JSON schemas, categories, auth requirements,
-read-only flags, and prices. Invoke with:
+read-only flags, and prices. Tool failures return the sanitized `message` plus a machine-readable
+`code` and an appropriate HTTP status. Think receives that same normalized error object so it can
+explain the failure without custom per-provider wording. Invoke with:
 
 ```json
 {
@@ -293,6 +295,11 @@ separate KV namespace, Durable Object storage, secrets, and `PUBLIC_ORIGIN`,
 not a second Worker. Staging enforces the same real x402 payments and
 transaction safety checks; it is not a free-payment environment. Its cron
 trigger is disabled to prevent duplicate live strategies.
+
+Required secrets, bindings, and `PUBLIC_ORIGIN` are validated before every route.
+Missing or blank values return a visible `503` naming the absent configuration;
+Preview never silently falls back to production secrets or origin. `PUBLIC_ORIGIN`
+is explicit in both `[vars]` and `[previews.vars]`.
 
 The Worker uses partial bundling for startup CPU safety: `build.command`
 prebundles the GMX SDK as `src/services/gmxSdkRuntime.js`, attached as an

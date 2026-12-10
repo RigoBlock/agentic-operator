@@ -42,8 +42,9 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  executeToolCall: mockExecuteToolCall,
+vi.mock("../src/llm/client.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/llm/client.js")>(),
+  invokeToolCall: mockExecuteToolCall,
   TOOL_NAME_ALIASES: {} as Record<string, string>,
   OPERATOR_VERIFIED_TOOLS: new Set<string>(),
 }));
@@ -174,6 +175,29 @@ describe("POST /api/tools execution mode", () => {
     expect(mockExecuteToolCall.mock.calls[0][1].executionMode).toBe("manual");
     expect(mockRunTransactionFlow).not.toHaveBeenCalled();
     expect(data.operationId).toBeUndefined();
+  });
+
+  it("returns the shared message and machine-readable error code to external agents", async () => {
+    mockExecuteToolCall.mockResolvedValue({
+      message: "Upstream provider rejected the request origin",
+      error: {
+        code: "UPSTREAM_ORIGIN_REJECTED",
+        message: "Upstream provider rejected the request origin",
+        status: 500,
+      },
+    });
+
+    const res = await post(app, makeBody());
+    const data = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(data).toEqual({
+      tool: "build_vault_swap",
+      message: "Upstream provider rejected the request origin",
+      error: "Upstream provider rejected the request origin",
+      code: "UPSTREAM_ORIGIN_REJECTED",
+    });
+    expect(mockPrepareTransaction).not.toHaveBeenCalled();
   });
 
   it("delegated without operator auth → downgraded to manual", async () => {

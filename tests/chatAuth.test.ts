@@ -113,7 +113,12 @@ function createApp() {
 describe("POST /api/chat auth gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockProcessChat.mockResolvedValue({ reply: "ok" } as ChatResponse);
+    mockProcessChat.mockResolvedValue({
+      reply: "ok",
+      modelsUsed: ["test/model"],
+      finalModel: "test/model",
+      usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+    } as ChatResponse);
   });
 
   it("grants operatorVerified when header auth address owns the vault", async () => {
@@ -445,6 +450,8 @@ describe("POST /api/chat auth gate", () => {
     mockProcessChat.mockResolvedValue({
       reply: "ok",
       toolCalls: [],
+      modelsUsed: ["moonshotai/kimi-k3.1-pro-highspeed"],
+      finalModel: "moonshotai/kimi-k3.1-pro-highspeed",
       usage: { inputTokens: 1000, cachedInputTokens: 500, outputTokens: 100 },
     } as ChatResponse);
     const app = createApp();
@@ -470,7 +477,7 @@ describe("POST /api/chat auth gate", () => {
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
-    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0051");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0045");
     expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 

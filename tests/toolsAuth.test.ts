@@ -34,8 +34,9 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  executeToolCall: mockExecuteToolCall,
+vi.mock("../src/llm/client.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/llm/client.js")>(),
+  invokeToolCall: mockExecuteToolCall,
   TOOL_NAME_ALIASES: {},
   OPERATOR_VERIFIED_TOOLS: new Set(["set_default_slippage"]),
   VAULT_TX_TOOLS: new Set(["build_vault_swap"]),

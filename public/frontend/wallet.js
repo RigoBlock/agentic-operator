@@ -154,7 +154,6 @@ function attachProviderListeners(provider) {
     const newChainId = parseInt(chainIdHex, 16);
     if (CHAIN_NAMES[newChainId]) {
       setCurrentChainId(newChainId);
-      window.updateChainDisplay();
       // Update testnet toggle if needed
       const isTestnet = TESTNET_CHAINS_LIST.some(c => c.id === newChainId);
       const toggle = document.getElementById('testnet-toggle');

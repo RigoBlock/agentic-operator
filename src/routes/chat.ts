@@ -250,7 +250,7 @@ chat.post("/", async (c) => {
     );
 
     if (externallyPaid) {
-      const amount = estimateInferenceCost(allMessages, response, !body.aiApiKey);
+      const amount = estimateInferenceCost(response, !body.aiApiKey);
       c.header(SETTLEMENT_OVERRIDES_HEADER, JSON.stringify({ amount }));
     }
 

@@ -29,13 +29,11 @@ export async function handle_check_pending_tx(
     return {
       message: `No pending transaction is recorded for this vault on chain ${ctx.chainId}. ` +
         `If you recently submitted a trade, it may have already confirmed or the record expired.`,
-      selfContained: true,
     };
   }
 
   return {
     message: status.message,
-    selfContained: true,
   };
 }
 

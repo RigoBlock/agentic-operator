@@ -17,6 +17,7 @@ import {
   setExecutionMode, setDelegationState,
   currentChainId,
   connectedAddress,
+  updateSendAvailability,
   commandHistory, historyIndex, historyDraft,
   setHistoryIndex, setHistoryDraft,
 } from './state.js';
@@ -57,7 +58,7 @@ import {
   resetSwapShieldTolerance, getNavShieldPct, onNavShieldThresholdChange,
   resetNavShieldThreshold, disableNavShieldThreshold, updateNavShieldUiState, isNavShieldDisabled,
   startShieldTimer, restoreTradeSettings,
-  toggleTestnet, applyTestnetState, updateChainDisplay,
+  toggleTestnet, applyTestnetState,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams,
   getInferenceDailyLimit, onInferenceLimitChange,
@@ -136,7 +137,6 @@ window.onNavShieldThresholdChange = onNavShieldThresholdChange;
 window.resetNavShieldThreshold = resetNavShieldThreshold;
 window.disableNavShieldThreshold = disableNavShieldThreshold;
 window.restoreTradeSettings = restoreTradeSettings;
-window.updateChainDisplay = updateChainDisplay;
 
 // Vault
 window.toggleSavedVaults = toggleSavedVaults;
@@ -173,7 +173,7 @@ window.deploySmartPool = deploySmartPool;
 
 // Input: auto-resize + Enter to send
 inputEl.addEventListener('input', () => {
-  sendBtn.disabled = !inputEl.value.trim();
+  updateSendAvailability();
   inputEl.style.height = 'auto';
   inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px';
 });
@@ -226,7 +226,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // Restore persisted settings
   loadAiSettings();
   document.addEventListener('rigoblock:settings-ready', restoreTradeSettings, { once: true });
-  updateChainDisplay();
 
   // Auth
   restoreCachedAuth();

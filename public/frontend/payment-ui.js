@@ -9,7 +9,7 @@
  * non-blocking toast warns; the deposit remains usable until it runs out.
  */
 
-import { activeProvider, connectedAddress, apiHeaders } from './state.js';
+import { activeProvider, connectedAddress, apiHeaders, setCreditAvailable } from './state.js';
 import { setTopUpHandler, refreshBillingCache, noteBalance } from './x402.js';
 
 const BASE_CHAIN_ID = '0x2105'; // 8453
@@ -43,6 +43,51 @@ function formatUSDC(v) {
   if (!Number.isFinite(n)) return String(v);
   return String(parseFloat(n.toFixed(6)));
 }
+
+function updateCreditDisplay(balance) {
+  const badge = document.getElementById('billing-balance');
+  if (!connectedAddress) {
+    if (badge) badge.style.display = 'none';
+    setCreditAvailable(true);
+    return;
+  }
+  if (badge) {
+    badge.style.display = '';
+    badge.textContent = balance === null ? 'Credits unavailable' : `Credits: ${formatUSDC(balance)} USDC`;
+    badge.classList.toggle('warning', balance === null || balance < ONBOARDING_CHAT_MAX_USDC);
+  }
+  if (balance === null) {
+    setCreditAvailable(false, 'Billing unavailable — retry');
+  } else if (balance < ONBOARDING_CHAT_MAX_USDC) {
+    setCreditAvailable(false, 'Top up credits to send');
+  } else {
+    setCreditAvailable(true);
+  }
+}
+
+export async function refreshCreditStatus() {
+  const balance = await refreshBillingCache();
+  updateCreditDisplay(balance);
+  return balance;
+}
+
+export function requestTopUp() {
+  return new Promise(showTopUpModal);
+}
+
+export async function ensureChatCredits() {
+  const balance = await refreshCreditStatus();
+  if (balance === null) throw new Error('Billing is temporarily unavailable. Please try again.');
+  if (balance < ONBOARDING_CHAT_MAX_USDC) {
+    const decision = await requestTopUp();
+    return decision === 'proceed';
+  }
+  return true;
+}
+
+window.addEventListener('rigoblock:billing-balance', (event) => {
+  updateCreditDisplay(Number(event.detail?.balanceUSDC));
+});
 
 function provider() {
   return activeProvider?.provider;
@@ -349,7 +394,7 @@ function showOnboardingBanner(balance) {
 
 async function initPaymentOnboarding() {
   // A 401 just means the user has not signed in yet — no banner in that case.
-  const balance = await refreshBillingCache();
+  const balance = await refreshCreditStatus();
   if (balance !== null && balance < ONBOARDING_CHAT_MAX_USDC) {
     showOnboardingBanner(balance);
   } else {

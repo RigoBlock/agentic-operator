@@ -1,22 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
 import { app } from "../src/index.js";
 import type { Env } from "../src/types.js";
+import { createValidTestEnv } from "./testEnv.js";
 
 function environment(agentFetch = vi.fn(async (_request: Request) => Response.json({ ok: true }))) {
   return {
-    env: {
-      KV: {},
+    env: createValidTestEnv({
       TELEGRAM_WEBHOOK_SECRET: "test-secret",
       RIGOBLOCK_AGENT: {
         idFromName: () => "root",
         get: () => ({ fetch: agentFetch, __unsafe_ensureInitialized: async () => {} }),
-      },
-    } as unknown as Env,
+      } as unknown as NonNullable<Env["RIGOBLOCK_AGENT"]>,
+    }),
     agentFetch,
   };
 }
 
 describe("Think channel routing", () => {
+  it("returns a visible 503 with missing configuration names before serving any route", async () => {
+    const env = createValidTestEnv({ PUBLIC_ORIGIN: undefined, UNISWAP_API_KEY: undefined });
+    const response = await app.request("/api/health", {}, env);
+    const body = await response.json() as { error: string; detail: string };
+
+    expect(response.status).toBe(503);
+    expect(body.error).toBe("Invalid deployment configuration");
+    expect(body.detail).toContain("PUBLIC_ORIGIN");
+    expect(body.detail).toContain("UNISWAP_API_KEY");
+  });
+
   it("serves Telegram bot information", async () => {
     const { env } = environment();
     env.TELEGRAM_BOT_USERNAME = "RigoVibeBot";

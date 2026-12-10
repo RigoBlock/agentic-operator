@@ -3,7 +3,7 @@ import {
   setCurrentChainId, CHAIN_NAMES, TESTNET_CHAINS_LIST,
 } from './state.js';
 import { appendMessage } from './chat-ui.js';
-import { applyTestnetState, updateChainDisplay } from './settings.js';
+import { applyTestnetState } from './settings.js';
 import { refreshDelegationStatus, syncExecutionMode } from './delegation-status.js';
 import { showTransactionModal } from './tx-modal.js';
 import { showDelegatedConfirmation, showMultiDelegatedConfirmation } from './tx-delegated.js';
@@ -12,7 +12,6 @@ import { showManualTxCard, showTxReceiptCard, pollPendingTx } from './tx-receipt
 export async function handleChatResponse(data) {
   if (data.chainSwitch) {
     setCurrentChainId(data.chainSwitch);
-    updateChainDisplay();
     const isTestnet = TESTNET_CHAINS_LIST.some((chain) => chain.id === currentChainId);
     const toggle = document.getElementById('testnet-toggle');
     toggle.checked = isTestnet;

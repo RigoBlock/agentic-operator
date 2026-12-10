@@ -99,6 +99,16 @@ export function getChainDetails() { return chainDetails; }
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
+let creditAvailable = true;
+export function updateSendAvailability() {
+  sendBtn.disabled = !inputEl.value.trim() || !creditAvailable;
+}
+export function setCreditAvailable(available, title = 'Send') {
+  creditAvailable = available;
+  sendBtn.title = title;
+  updateSendAvailability();
+}
+
 export function enterStoppingMode(controller, onStop) {
   sendBtn.disabled = false;
   sendBtn.classList.add('stopping');
@@ -109,7 +119,7 @@ export function enterStoppingMode(controller, onStop) {
 }
 
 export function exitStoppingMode() {
-  sendBtn.disabled = !inputEl.value.trim();
+  updateSendAvailability();
   sendBtn.classList.remove('stopping');
   sendBtn.title = 'Send';
   sendBtn.onclick = window.sendMessage || null;

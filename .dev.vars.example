@@ -3,8 +3,15 @@
 #
 # cp .dev.vars.example .dev.vars
 
+PUBLIC_ORIGIN=http://localhost:8787
 OPENAI_API_KEY=sk-...
 UNISWAP_API_KEY=your-uniswap-api-key
+ZEROX_API_KEY=your-0x-api-key
+ALCHEMY_API_KEY=your-alchemy-api-key
+ALCHEMY_GAS_POLICY_ID=your-alchemy-gas-policy-id
+CDP_API_KEY_ID=your-cdp-api-key-id
+CDP_API_KEY_SECRET=your-cdp-api-key-secret
+CDP_WALLET_SECRET=your-cdp-wallet-secret
 COINGECKO_API_KEY=your-coingecko-api-key
 
 # Deployment environment. The ONLY value that enables the escape hatches below
@@ -12,7 +19,7 @@ COINGECKO_API_KEY=your-coingecko-api-key
 # local .dev.vars only — NEVER define APP_ENV on the Cloudflare dashboard:
 # an unset APP_ENV is the production default and enforces all auth/payment
 # checks. Setting a hatch flag on the dashboard without APP_ENV=development
-# disables it AND fails every request with a 500 until removed.
+# disables it AND fails every request with a 503 until removed.
 APP_ENV=development
 
 # --- Local-dev escape hatches (active ONLY with APP_ENV=development) ---

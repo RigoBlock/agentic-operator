@@ -361,7 +361,6 @@ describe("handle_check_pending_tx", () => {
 
     const result = await handle_check_pending_tx(env, ctx, {}, "check_pending_tx");
 
-    expect(result.selfContained).toBe(true);
     expect(result.message).toContain("No pending transaction is recorded");
   });
 });
@@ -652,6 +651,18 @@ describe("executeViaDelegation — HyperEVM (999) sma-b sender/paths", () => {
     expect(executeSponsoredCalls).toHaveBeenCalledTimes(1);
     // No EOA fallback: the direct path must not even have been probed
     expect(mockPublicClient.getBalance).not.toHaveBeenCalled();
+  });
+
+  it("reports missing Base sponsorship configuration instead of asking for agent ETH", async () => {
+    mockGetChainDelegation.mockResolvedValue({ confirmedAt: 1, delegatedSelectors: [] });
+    const env = makeEnv(makeKV());
+    delete env.ALCHEMY_GAS_POLICY_ID;
+
+    await expect(
+      executeViaDelegation(env, { ...makeTx(AGENT), chainId: 8453 }, VAULT),
+    ).rejects.toMatchObject({ code: "SPONSORED_CONFIG_MISSING" });
+    expect(mockPublicClient.getBalance).not.toHaveBeenCalled();
+    expect(executeSponsoredCalls).not.toHaveBeenCalled();
   });
 
   it("uses the direct broadcast path when tx.from is the agent EOA, even with a stored sca", async () => {

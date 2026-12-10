@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
   verifyOwnership: vi.fn(),
   syncWallet: vi.fn(),
   createWallet: vi.fn(),
+  confirmDelegation: vi.fn(),
   telegramUserId: vi.fn(),
+  chainFailures: new Set<number>(),
 }));
 
 vi.mock("../src/services/auth.js", async (importOriginal) => ({
@@ -24,18 +26,21 @@ vi.mock("../src/services/agentWallet.js", () => ({
 }));
 vi.mock("../src/services/delegation.js", () => ({
   prepareDelegation: vi.fn(),
-  confirmDelegation: vi.fn(),
+  confirmDelegation: mocks.confirmDelegation,
   revokeDelegation: vi.fn(),
   revokeDelegationOnChain: vi.fn(),
   getDelegationConfig: vi.fn(async () => null),
   saveDelegationConfig: vi.fn(),
   getActiveChains: vi.fn(() => []),
   getDelegableSelectors: vi.fn(async () => ["0x12345678"]),
-  checkDelegationOnChain: vi.fn(async () => ({
-    allDelegated: true,
-    delegatedSelectors: ["0x12345678"],
-    undelegatedSelectors: [],
-  })),
+  checkDelegationOnChain: vi.fn(async (chainId: number) => {
+    if (mocks.chainFailures.has(chainId)) throw new Error("Origin is not on whitelist");
+    return {
+      allDelegated: true,
+      delegatedSelectors: ["0x12345678"],
+      undelegatedSelectors: [],
+    };
+  }),
   getChainDelegatee: vi.fn(() => AGENT),
   prepareRevocation: vi.fn(),
 }));
@@ -64,6 +69,7 @@ const path = `/api/delegation/status?vaultAddress=${VAULT}&chainId=1&verify=true
 describe("delegation status wallet recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.chainFailures.clear();
     mocks.verifyOwnership.mockResolvedValue(undefined);
     mocks.syncWallet.mockResolvedValue(null);
     mocks.createWallet.mockResolvedValue({
@@ -82,10 +88,44 @@ describe("delegation status wallet recovery", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.createWallet).toHaveBeenCalledOnce();
+    expect(mocks.confirmDelegation).toHaveBeenCalledWith(
+      env,
+      OWNER,
+      VAULT,
+      AGENT,
+      1,
+      ["0x12345678"],
+      `0x${"0".repeat(64)}`,
+    );
     expect(body.agentAddress).toBe(AGENT);
     expect(body.isActiveOnChain).toBe(true);
     expect(body.isOwner).toBe(true);
     expect(body.telegramPaired).toBe(true);
+  });
+
+  it("merges on-chain delegation from every supported chain", async () => {
+    const response = await appWithOperator(OWNER).request(`${path}&allChains=true`, {}, env);
+    const body = await response.json() as any;
+    expect(response.status).toBe(200);
+    expect(body.delegatedChains).toEqual([1, 10, 56, 130, 137, 999, 8453, 42161]);
+    expect(Object.keys(body.allChainsStatus).sort()).toEqual(
+      [1, 10, 56, 130, 137, 999, 8453, 42161].map(String).sort(),
+    );
+  });
+
+  it("marks failed chain checks unavailable instead of silently reporting them inactive", async () => {
+    mocks.chainFailures.add(1);
+    const response = await appWithOperator(OWNER).request(`${path}&allChains=true`, {}, env);
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(200);
+    expect(body.allChainsStatus["1"]).toMatchObject({
+      delegatedCount: 0,
+      unavailable: true,
+      error: "Origin is not on whitelist",
+    });
+    expect(body.delegatedChains).not.toContain(1);
+    expect(body.delegatedChains).toContain(8453);
   });
 
   it("does not create a wallet for anonymous or non-owner callers", async () => {

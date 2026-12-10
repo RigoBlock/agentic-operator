@@ -13,6 +13,7 @@
  *   POST /api/delegation/revoke   → Prepare revocation (returns unsigned revoke tx + clears KV)
  *   GET  /api/delegation/status   → Check delegation status (KV + on-chain)
  *   GET  /api/delegation/balance  → Check agent wallet ETH balance
+ *   DELETE /api/delegation/operation/:id → Cancel a stored operation
  */
 
 import { Hono } from "hono";
@@ -37,6 +38,7 @@ import { checkAgentBalance, checkPendingTxStatus, executeStoredSimulation, forma
 import { ExecutionError } from "../services/executionError.js";
 import { sanitizeError } from "../config.js";
 import { getTelegramUser, getTelegramUserIdByAddress } from "../services/telegramPairing.js";
+import { cancelPendingOperation } from "../services/pendingOperation.js";
 import type { Address, Hex } from "viem";
 
 const delegation = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -296,7 +298,7 @@ delegation.get("/status", async (c) => {
     return c.json({ error: "vaultAddress query param required" }, 400);
   }
 
-  const config = await getDelegationConfig(c.env.KV, vaultAddress);
+  let config = await getDelegationConfig(c.env.KV, vaultAddress);
   const operatorAuth = c.get("operatorAuth");
   let isOwner = false;
   if (operatorAuth?.address) {
@@ -331,8 +333,7 @@ delegation.get("/status", async (c) => {
     ? (syncResult as any).previousAddress as Address | undefined
     : undefined;
 
-  const activeChains = config ? getActiveChains(config) : [];
-  const chainDelegation = chainId ? config?.chains?.[String(chainId)] : undefined;
+  let chainDelegation = chainId ? config?.chains?.[String(chainId)] : undefined;
 
   // Optional on-chain verification for the requested chain.
   // On HyperEVM the check runs against the sca address (the primary delegatee),
@@ -352,8 +353,29 @@ delegation.get("/status", async (c) => {
     }
   }
 
+  if (isOwner && walletInfo && onChainStatus?.delegatedSelectors.length && (!config?.enabled || !chainDelegation)) {
+    await confirmDelegation(
+      c.env,
+      operatorAuth!.address as Address,
+      vaultAddress as Address,
+      walletInfo.address as Address,
+      chainId,
+      onChainStatus.delegatedSelectors,
+      chainDelegation?.delegateTxHash || `0x${"0".repeat(64)}`,
+    );
+    config = await getDelegationConfig(c.env.KV, vaultAddress);
+    chainDelegation = config?.chains?.[String(chainId)];
+  }
+  const activeChains = config ? getActiveChains(config) : [];
+
   // allChains=true: check EVERY supported mainnet chain in parallel
-  let allChainsStatus: Record<string, { delegatedCount: number; missingCount: number; allDelegated: boolean }> | null = null;
+  let allChainsStatus: Record<string, {
+    delegatedCount: number;
+    missingCount: number;
+    allDelegated: boolean;
+    unavailable?: boolean;
+    error?: string;
+  }> | null = null;
   if (allChains && walletInfo?.address && vaultAddress) {
     const mainnetChainIds = SUPPORTED_CHAINS.map((c) => c.id);
     const results = await Promise.allSettled(
@@ -373,10 +395,19 @@ delegation.get("/status", async (c) => {
       }),
     );
     allChainsStatus = {};
-    for (const r of results) {
+    for (const [index, r] of results.entries()) {
       if (r.status === "fulfilled") {
         const { chainId: cid, delegatedCount, missingCount, allDelegated } = r.value;
         allChainsStatus[String(cid)] = { delegatedCount, missingCount, allDelegated };
+      } else {
+        const cid = mainnetChainIds[index];
+        allChainsStatus[String(cid)] = {
+          delegatedCount: 0,
+          missingCount: 0,
+          allDelegated: false,
+          unavailable: true,
+          error: sanitizeError(r.reason instanceof Error ? r.reason.message : String(r.reason)),
+        };
       }
     }
   }
@@ -461,6 +492,29 @@ delegation.get("/status", async (c) => {
     walletChanged: walletChanged || false,
     previousAgentAddress: previousAgentAddress ?? null,
   });
+});
+
+delegation.delete("/operation/:id", async (c) => {
+  try {
+    const auth = c.get("operatorAuth");
+    if (!auth) return c.json({ error: "Authentication required" }, 401);
+    const vaultAddress = c.req.query("vaultAddress");
+    if (!vaultAddress) return c.json({ error: "vaultAddress query param required" }, 400);
+    const chainId = Number(c.req.query("chainId") || "1");
+    await verifyOperatorOwnership({
+      operatorAddress: auth.address,
+      vaultAddress,
+      preferredChainId: chainId,
+    });
+    await cancelPendingOperation(c.env, c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return c.json({ error: err.message }, err.status as 401 | 403);
+    }
+    console.error("[delegation/operation] Cancellation error:", err);
+    return c.json({ error: sanitizeError(err instanceof Error ? err.message : "Internal error") }, 500);
+  }
 });
 
 /**

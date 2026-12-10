@@ -1,14 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
+import type { AppVariables } from "../src/types.js";
 
 const mocks = vi.hoisted(() => ({
   verifyOperatorRequestAuth: vi.fn(),
+  verifyOperatorOwnership: vi.fn(),
+  cancelPendingOperation: vi.fn(),
   executeStoredSimulation: vi.fn(),
   formatOutcomesMarkdown: vi.fn(),
 }));
 
 vi.mock("../src/services/auth.js", () => ({
   verifyOperatorRequestAuth: mocks.verifyOperatorRequestAuth,
+  verifyOperatorOwnership: mocks.verifyOperatorOwnership,
   AuthError: class AuthError extends Error {
     status: number;
     constructor(message: string, status: number) {
@@ -26,6 +30,11 @@ vi.mock("../src/services/execution.js", async (importOriginal) => {
     formatOutcomesMarkdown: mocks.formatOutcomesMarkdown,
   };
 });
+
+vi.mock("../src/services/pendingOperation.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/pendingOperation.js")>(),
+  cancelPendingOperation: mocks.cancelPendingOperation,
+}));
 
 import { delegation } from "../src/routes/delegation.js";
 import { ExecutionError } from "../src/services/executionError.js";
@@ -71,6 +80,8 @@ describe("POST /api/delegation/execute stored-operation boundary", () => {
     kv = createMockKV();
     app = createApp(kv);
     mocks.verifyOperatorRequestAuth.mockResolvedValue(undefined);
+    mocks.verifyOperatorOwnership.mockResolvedValue(undefined);
+    mocks.cancelPendingOperation.mockResolvedValue(undefined);
     mocks.formatOutcomesMarkdown.mockReturnValue("Stored transaction confirmed");
     mocks.executeStoredSimulation.mockResolvedValue([
       {
@@ -141,6 +152,28 @@ describe("POST /api/delegation/execute stored-operation boundary", () => {
 
     expect(res.status).toBe(500);
     expect(mocks.executeStoredSimulation).not.toHaveBeenCalled();
+  });
+
+  it("cancels a stored operation for the authenticated vault owner", async () => {
+    const authedApp = new Hono<{ Variables: AppVariables }>();
+    authedApp.use("*", async (c, next) => {
+      c.set("operatorAuth", { address: OPERATOR, signature: "", timestamp: 0, viaSession: true });
+      await next();
+    });
+    authedApp.route("/api/delegation", delegation);
+    const res = await authedApp.request(
+      `/api/delegation/operation/operation-1?vaultAddress=${VAULT}&chainId=8453`,
+      { method: "DELETE" },
+      { KV: kv } as any,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.verifyOperatorOwnership).toHaveBeenCalledWith({
+      operatorAddress: OPERATOR,
+      vaultAddress: VAULT,
+      preferredChainId: 8453,
+    });
+    expect(mocks.cancelPendingOperation).toHaveBeenCalledWith(expect.objectContaining({ KV: kv }), "operation-1");
   });
 
   it("rejects an unknown or already-consumed operation", async () => {

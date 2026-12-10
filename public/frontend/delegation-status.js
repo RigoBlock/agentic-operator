@@ -96,7 +96,7 @@ export function refreshDelegationStatus() {
 async function performRefreshDelegationStatus(vault) {
   try {
     if (connectedAddress) await ensureOperatorSession();
-    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`, { headers: apiHeaders() });
+    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true&allChains=true`, { headers: apiHeaders() });
     if (!res.ok) throw new Error('Failed to fetch');
     const statusJson = await res.json();
     ownershipByVault.set(ownershipKey(vault, currentChainId), statusJson.isOwner === true);
@@ -121,7 +121,7 @@ async function performRefreshDelegationStatus(vault) {
         });
         if (confirmRes.ok) {
           // Re-fetch with updated KV
-          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`, { headers: apiHeaders() });
+          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true&allChains=true`, { headers: apiHeaders() });
           if (res2.ok) setDelegationState(await res2.json());
         }
       } catch { /* best-effort sync */ }
@@ -322,7 +322,7 @@ export function updateDelegationUI(state) {
     // Per-chain values come from the backend chainsSponsoredGas map; fall back
     // to the legacy chainSponsoredGas (current chain only) / sponsoredGas (global).
     if (sponsorToggles) {
-      const activeSet = new Set(state.activeChains || []);
+      const activeSet = new Set(state.delegatedChains || state.activeChains || []);
       if (isOnChain) activeSet.add(currentChainId);
       const chains = MAINNET_CHAINS_LIST.filter(c => activeSet.has(c.id));
       const select = document.getElementById('sponsor-chain-select');
@@ -350,9 +350,9 @@ export function updateDelegationUI(state) {
     if (state.agentAddress) {
       const addr = state.agentAddress;
       const sca = state.chainDelegation?.scaAddress;
-      const short = addr.slice(0, 6) + '\u2026' + addr.slice(-4);
+      const short = addr.slice(0, 6) + '...' + addr.slice(-4);
       agentAddr.textContent = sca
-        ? `Agent: ${short} · HyperEVM account: ${sca.slice(0, 6)}\u2026${sca.slice(-4)}`
+        ? `Agent: ${short} · HyperEVM account: ${sca.slice(0, 6)}...${sca.slice(-4)}`
         : `Agent: ${short}`;
       agentAddr.title = sca
         ? `${addr} (signer) — HyperEVM sponsored account: ${sca}`
@@ -401,10 +401,18 @@ export function updateDelegationUI(state) {
         if (state.isActiveOnChain) activeChainSet.add(currentChainId);
         else activeChainSet.delete(currentChainId);
       }
+      for (const [cid, chainStatus] of Object.entries(state.allChainsStatus || {})) {
+        const id = Number(cid);
+        if (chainStatus.delegatedCount > 0) activeChainSet.add(id);
+        else if (!chainStatus.unavailable) activeChainSet.delete(id);
+      }
       chipsEl.innerHTML = MAINNET_CHAINS_LIST.map(function(c) {
+        const chainStatus = state.allChainsStatus?.[String(c.id)];
         const isActive = activeChainSet.has(c.id);
-        return '<span class="chain-chip' + (isActive ? ' active' : '') + '">' +
-          '<span class="cc-dot"></span>' + c.name + '</span>';
+        const unavailable = chainStatus?.unavailable === true;
+        const title = unavailable ? ` title="${escapeHtml(chainStatus.error || 'RPC check failed')}"` : '';
+        return '<span class="chain-chip' + (isActive ? ' active' : '') + (unavailable ? ' unavailable' : '') + '"' + title + '>' +
+          '<span class="cc-dot"></span>' + c.name + (unavailable ? ' (unknown)' : '') + '</span>';
       }).join('');
       chipsEl.style.display = '';
     } else {

@@ -5,6 +5,7 @@
  * reverse lookup, and delegation status integration.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { createValidTestEnv } from "./testEnv.js";
 
 import {
   generatePairCode,
@@ -163,10 +164,7 @@ describe("Delegation status telegramPaired field", () => {
     async () => {
       const { app, env } = await import("../src/index.js").then((m) => ({
         app: m.app,
-        env: {
-          KV: createMockKV(),
-          ALCHEMY_API_KEY: "test",
-        } as any,
+        env: createValidTestEnv({ KV: createMockKV() }),
       }));
 
       // Before pairing: telegramPaired should be false

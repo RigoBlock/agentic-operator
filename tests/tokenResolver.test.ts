@@ -123,30 +123,6 @@ describe("verifyAndRegisterToken", () => {
     vi.stubGlobal("fetch", vi.fn());
   });
 
-  it("verifies an address with CoinGecko and stores the mapping", async () => {
-    const kv = makeMockKv();
-    initTokenResolver(kv as unknown as KVNamespace);
-    const address = "0x3333333333333333333333333333333333333333";
-
-    vi.stubGlobal("fetch", makeMockFetch({
-      "/coins/ethereum/contract/": () => ({
-        ok: true,
-        status: 200,
-        json: { id: "lighter", symbol: "lit", name: "Lighter", platforms: { ethereum: address } },
-      }),
-    }));
-
-    const stored = await verifyAndRegisterToken(1, "LIT", address);
-    expect(stored.toLowerCase()).toBe(address);
-
-    // Subsequent lookups should not hit CoinGecko.
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
-    const resolved = await resolveTokenBySymbol(1, "LIT");
-    expect(resolved.toLowerCase()).toBe(address);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
   it("verifies a name with CoinGecko and stores the mapping", async () => {
     const kv = makeMockKv();
     initTokenResolver(kv as unknown as KVNamespace);
@@ -173,29 +149,6 @@ describe("verifyAndRegisterToken", () => {
     expect(stored.toLowerCase()).toBe("0x232ce3bd40fcd6f80f3d55a522d03f25df784ee2");
   });
 
-  it("rejects an address that CoinGecko does not recognize for the symbol", async () => {
-    const kv = makeMockKv();
-    initTokenResolver(kv as unknown as KVNamespace);
-
-    vi.stubGlobal("fetch", makeMockFetch({
-      "/coins/ethereum/contract/": () => ({
-        ok: true,
-        status: 200,
-        json: { id: "other", symbol: "OTHER", name: "Other Token", platforms: { ethereum: "0x3333333333333333333333333333333333333333" } },
-      }),
-    }));
-
-    await expect(verifyAndRegisterToken(1, "LIT", "0x3333333333333333333333333333333333333333")).rejects.toThrow(
-      /does not recognize/,
-    );
-  });
-
-  it("rejects a malformed address", async () => {
-    const kv = makeMockKv();
-    initTokenResolver(kv as unknown as KVNamespace);
-
-    await expect(verifyAndRegisterToken(1, "LIT", "0x999999")).rejects.toThrow(/Invalid contract address/);
-  });
 });
 
 

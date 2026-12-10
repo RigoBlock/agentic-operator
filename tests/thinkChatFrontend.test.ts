@@ -39,6 +39,7 @@ vi.mock("/frontend/settings.js", () => ({
 }));
 vi.mock("/frontend/wallet.js", () => ({ openWalletPicker: vi.fn() }));
 vi.mock("/frontend/session.js", () => ({ ensureOperatorSession: vi.fn(async () => {}) }));
+vi.mock("/frontend/payment-ui.js", () => ({ ensureChatCredits: vi.fn(async () => true) }));
 vi.mock("/frontend/chat-transactions.js", () => ({ handleChatResponse }));
 
 describe("Think empty conversation state", () => {
@@ -48,7 +49,21 @@ describe("Think empty conversation state", () => {
     const call = vi.fn(async () => ({ reply: "ok" }));
     useAgent.mockReturnValue({ connectionError: null, call, close: vi.fn() });
     useAgentChat.mockReturnValue({
-      messages: [{ id: "history-1", role: "user", parts: [{ type: "text", text: "persisted message" }] }],
+      messages: [
+        { id: "history-1", role: "user", parts: [{ type: "text", text: "persisted message" }] },
+        {
+          id: "history-2",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-get_swap_quote",
+              state: "output-available",
+              output: { message: "Raw tool output that Think must interpret." },
+            },
+            { type: "text", text: "Think's interpreted answer." },
+          ],
+        },
+      ],
       isStreaming: false,
       sendMessage: vi.fn(),
       stop: vi.fn(),
@@ -72,6 +87,8 @@ describe("Think empty conversation state", () => {
     expect(inputArea.style.display).not.toBe("none");
     expect(useAgentChat.mock.calls[0][0].getInitialMessages).toBeUndefined();
     expect(appendMessage).toHaveBeenCalledWith("user", "persisted message");
+    expect(appendMessage).toHaveBeenCalledWith("assistant", "Think's interpreted answer.");
+    expect(appendMessage).not.toHaveBeenCalledWith("assistant", "Raw tool output that Think must interpret.");
 
     await act(async () => {
       await useAgentChat.mock.calls[0][0].onTurnEnd({

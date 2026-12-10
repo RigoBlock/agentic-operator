@@ -116,6 +116,7 @@ import { billing } from "../src/routes/billing.js";
 import {
   priceToAmount,
   getRouteRequirements,
+  getBillingBalance,
   BillingError,
   USDC_BASE,
 } from "../src/services/billing.js";
@@ -421,5 +422,23 @@ describe("billing routes", () => {
     const typedData = cdpMocks.signTypedData.mock.calls[0][0];
     expect(typedData.message.to.toLowerCase()).toBe(OPERATOR.toLowerCase());
     expect(typedData.message.from.toLowerCase()).toBe(BILLING_ADDR.toLowerCase());
+  });
+
+  it("redacts RPC credentials from billing balance failures at the service boundary", async () => {
+    const secret = "test-only-alchemy-key-1234567890";
+    rpcMocks.readContract.mockRejectedValue(new Error(
+      `HTTP request failed.\nURL: https://base-mainnet.g.alchemy.com/v2/${secret}\n` +
+      "Details: Alchemy RPC HTTP 403: Origin trader.staging.rigoblock.com is not on whitelist.",
+    ));
+    const env = {
+      CDP_API_KEY_ID: "test",
+      CDP_API_KEY_SECRET: "test",
+      CDP_WALLET_SECRET: "test",
+    } as any;
+
+    await expect(getBillingBalance(env, OPERATOR)).rejects.toThrow(
+      "Origin trader.staging.rigoblock.com is not on whitelist.",
+    );
+    await expect(getBillingBalance(env, OPERATOR)).rejects.not.toThrow(secret);
   });
 });

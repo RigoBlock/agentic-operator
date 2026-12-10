@@ -25,6 +25,8 @@ import {
   getNativeTokenSymbol,
 } from "../config.js";
 import { AuthError } from "../services/auth.js";
+import { ExecutionError } from "../services/executionError.js";
+import { decodeRevertData, getRevertDataFromError } from "../services/errorDecoder.js";
 import { formatUnits, type Address } from "viem";
 
 /**
@@ -136,15 +138,20 @@ export function txActionLine(ctx: Pick<RequestContext, "executionMode">): string
   return ctx.executionMode === "delegated" ? "" : "Sign with your wallet to execute.";
 }
 
+export interface ToolError {
+  code: string;
+  message: string;
+  status: number;
+}
+
 export interface ToolResult {
   message: string;
+  error?: ToolError;
   /** Transaction draft — handlers must NOT set gas or NAV-shield flags. */
   transaction?: TransactionDraft;
   chainSwitch?: number;
   /** Quick-action suggestions shown as clickable chips */
   suggestions?: string[];
-  /** When true, the message is a complete report — skip the follow-up LLM call */
-  selfContained?: boolean;
   /** Protocol-specific structured metadata for frontend rendering */
   metadata?: Record<string, unknown>;
   /** In delegated mode: transaction was executed by agent wallet */
@@ -204,6 +211,32 @@ export async function executeToolCall(
     throw new Error(`Unknown tool: ${name}`);
   }
   return await handler(env, ctx, args, resolvedName);
+}
+
+export function toolErrorResult(error: unknown): ToolResult {
+  const revertData = getRevertDataFromError(error);
+  const decoded = revertData ? decodeRevertData(revertData) : null;
+  const message = decoded || sanitizeError(error instanceof Error ? error.message : String(error));
+  const code = error instanceof ExecutionError
+    ? error.code
+    : error instanceof AuthError ? "AUTH_ERROR" : "TOOL_EXECUTION_FAILED";
+  const status = error instanceof AuthError
+    ? error.status
+    : error instanceof ExecutionError && error.code === "OPERATION_NOT_FOUND" ? 400 : 500;
+  return { message, error: { code, message, status } };
+}
+
+export async function invokeToolCall(
+  env: Env,
+  ctx: RequestContext,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolResult> {
+  try {
+    return await executeToolCall(env, ctx, name, args);
+  } catch (error) {
+    return toolErrorResult(error);
+  }
 }
 
 /** Resolve a chain name/shortName/ID to a supported chain entry. Throws if not found. */

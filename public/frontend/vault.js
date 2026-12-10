@@ -11,7 +11,7 @@ import {
 } from './state.js';
 
 import {
-  applyTestnetState, updateChainDisplay,
+  applyTestnetState,
 } from './settings.js';
 
 import { appendMessage } from './chat-ui.js';
@@ -98,9 +98,6 @@ function restoreLastVault() {
   if (vaults.length > 0) {
     vaultInput.value = vaults[0].address;
     // Don't restore cached chainId -- validateVault() will discover it
-    updateChainDisplay();
-  } else {
-    updateChainDisplay();
   }
 }
 
@@ -198,7 +195,6 @@ async function validateVault() {
       }
       // Same network mode -- safe to auto-switch chain
       setCurrentChainId(foundChainId);
-      window.updateChainDisplay();
     }
 
     saveVault(addr, foundChainId, name);

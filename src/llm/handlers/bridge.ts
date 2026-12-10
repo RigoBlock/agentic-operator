@@ -303,7 +303,6 @@ export async function handle_get_aggregated_nav(
 
   return {
     message: messageLines.join("\n"),
-    selfContained: true,
     suggestions: [
       "Bridge USDT to Arbitrum",
       "Create a TWAP order",

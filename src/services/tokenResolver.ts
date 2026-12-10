@@ -192,6 +192,15 @@ function isValidEvmAddress(value: string): value is `0x${string}` {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
+export async function registerVerifiedTokenAddress(
+  chainId: number,
+  symbol: string,
+  address: Address,
+  name: string,
+): Promise<void> {
+  await storeVerifiedCandidate(chainId, symbol, address, name);
+}
+
 async function storeVerifiedCandidate(
   chainId: number,
   symbol: string,
@@ -303,27 +312,10 @@ async function fetchCoinGeckoCoinDetail(
   return (await res.json()) as CoinGeckoCoinDetail;
 }
 
-async function fetchCoinGeckoContractInfo(
-  platform: string,
-  address: string,
-): Promise<CoinGeckoCoinDetail | null> {
-  const res = await fetchCoinGecko(`/coins/${platform}/contract/${address.toLowerCase()}`);
-  if (!res.ok) return null;
-  try {
-    return (await res.json()) as CoinGeckoCoinDetail;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Verify a user-supplied address or name against CoinGecko and, if confirmed,
- * store the mapping in KV.
- *
- * This is the ONLY safe way to write to the token registry from a user-facing
- * flow: the code checks CoinGecko autonomously, so the LLM/agent cannot prompt-
- * inject an arbitrary address into the cache. Address inputs are length/format
- * validated before any external call.
+ * Verify an exact token name against CoinGecko and store the mapping in KV.
+ * Contract addresses use the separate on-chain ERC-20 verification path in the
+ * token tool, so neither path trusts the LLM's claim.
  */
 export async function verifyAndRegisterToken(
   chainId: number,
@@ -345,27 +337,6 @@ export async function verifyAndRegisterToken(
       `Dynamic token resolution is not available for chain ${chainId}.`,
       { hint: `Please provide the contract address for "${symbol}".` },
     );
-  }
-
-  // If it starts with "0x" it must be a valid 20-byte address; otherwise treat as a name.
-  if (addressOrName.startsWith("0x")) {
-    if (!isValidEvmAddress(addressOrName)) {
-      throw new TokenResolutionError(
-        "Invalid contract address.",
-        { hint: "A contract address must be 0x followed by 40 hex characters." },
-      );
-    }
-    const address = addressOrName.toLowerCase() as `0x${string}`;
-    const coin = await fetchCoinGeckoContractInfo(platform, address);
-    if (!coin || coin.symbol?.toUpperCase() !== upper) {
-      throw new TokenResolutionError(
-        `CoinGecko does not recognize ${addressOrName} as ${symbol} on chain ${chainId}.`,
-        { hint: "Please check the address or provide the exact token name instead." },
-      );
-    }
-    const verifiedAddress = (getChainAddress(coin, platform) || address) as Address;
-    await storeVerifiedCandidate(chainId, upper, verifiedAddress, coin.name || upper);
-    return verifiedAddress;
   }
 
   // Name path: search CoinGecko for the symbol, then pick the one whose name matches.

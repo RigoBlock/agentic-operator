@@ -87,6 +87,7 @@ export const PUBLIC_API_ROUTES: ReadonlySet<string> = new Set([
 const PUBLIC_API_PREFIXES: ReadonlyArray<{ method: string; prefix: string }> = [
   { method: "POST", prefix: "/api/delegation/" },
   { method: "GET", prefix: "/api/delegation/" },
+  { method: "DELETE", prefix: "/api/delegation/" },
   { method: "POST", prefix: "/api/telegram/" },
   { method: "GET", prefix: "/api/telegram/" },
   { method: "POST", prefix: "/api/settings/" },

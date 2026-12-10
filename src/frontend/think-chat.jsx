@@ -11,16 +11,13 @@ import { appendMessage } from '/frontend/chat-ui.js';
 import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/frontend/settings.js';
 import { openWalletPicker } from '/frontend/wallet.js';
 import { ensureOperatorSession } from '/frontend/session.js';
+import { ensureChatCredits } from '/frontend/payment-ui.js';
 import { handleChatResponse } from '/frontend/chat-transactions.js';
 import { createConversation } from '/frontend/conversations.js';
 import { ConversationSidebar } from './conversations-ui.jsx';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
 const onboardingMarkup = chatEl.innerHTML;
-
-function messageText(message) {
-  return message.parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
-}
 
 function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   const agent = useAgent({
@@ -50,8 +47,8 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
     onTurnEnd: async (event) => {
       if (event.outcome === 'completed' && !event.replay) {
         await handleChatResponse(await agent.call('getBrowserResponse', [event.requestId]));
-      } else if (event.outcome === 'error' && !event.replay) {
-        appendMessage('system', event.error || 'The agent could not complete this turn.');
+      } else if (event.outcome === 'error' && !event.replay && event.error) {
+        appendMessage('system', event.error);
       }
     },
   });
@@ -66,9 +63,11 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   useEffect(() => {
     chatEl.innerHTML = '';
     for (const message of chat.messages) {
-      const text = messageText(message);
-      if (text && (message.role === 'user' || message.role === 'assistant')) {
-        appendMessage(message.role, text);
+      if (message.role !== 'user' && message.role !== 'assistant') continue;
+      for (const part of message.parts) {
+        if (part.type === 'text' && part.text) {
+          appendMessage(message.role, part.text);
+        }
       }
     }
     if (chat.messages.length === 0) window.updateOnboardingVisibility?.();
@@ -81,26 +80,28 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
     return exitStoppingMode;
   }, [chat.isStreaming]);
 
-  useEffect(() => {
-    const send = async () => {
-      const text = inputEl.value.trim();
-      if (!text || chat.isStreaming) return;
-      try {
-        if (!connectedAddress) {
-          openWalletPicker();
-          return;
-        }
-        await ensureOperatorSession();
-        commandHistory.push(text);
-        setHistoryIndex(-1);
-        setHistoryDraft('');
-        inputEl.value = '';
-        inputEl.style.height = 'auto';
-        await chat.sendMessage({ text });
-      } catch (error) {
-        appendMessage('system', error instanceof Error ? error.message : String(error));
+  const send = async () => {
+    const text = inputEl.value.trim();
+    if (!text || chat.isStreaming) return;
+    try {
+      if (!connectedAddress) {
+        openWalletPicker();
+        return;
       }
-    };
+      await ensureOperatorSession();
+      if (!(await ensureChatCredits())) return;
+      commandHistory.push(text);
+      setHistoryIndex(-1);
+      setHistoryDraft('');
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      await chat.sendMessage({ text });
+    } catch (error) {
+      appendMessage('system', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  useEffect(() => {
     window.addEventListener('rigoblock:send', send);
     return () => window.removeEventListener('rigoblock:send', send);
   }, [agent, chat.sendMessage, chat.isStreaming]);
@@ -108,9 +109,9 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   useEffect(() => {
     if (!initialMessage) return;
     inputEl.value = initialMessage;
-    window.dispatchEvent(new Event('rigoblock:send'));
+    void send();
     onInitialSent();
-  }, []);
+  }, [initialMessage]);
 
   return null;
 }
@@ -130,6 +131,7 @@ function App() {
       }
       try {
         await ensureOperatorSession();
+        if (!(await ensureChatCredits())) return;
         const conversation = await createConversation({ title: text.slice(0, 60) });
         if (conversation) setInitialMessage(text);
       } catch (error) {

@@ -29,6 +29,7 @@ import type { Env } from "../types.js";
 import { ERC20_ABI } from "../abi/erc20.js";
 import { getRpcProvider } from "./rpcClient.js";
 import { PAY_TO, getRoutePaymentRequirements } from "../middleware/x402.js";
+import { sanitizeError } from "../config.js";
 
 /** USDC on Base mainnet — the only billing asset. */
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -77,14 +78,18 @@ async function loadBillingAccount(env: Env, operatorAddress: string): Promise<Lo
 export async function getBillingBalance(env: Env, operatorAddress: string): Promise<bigint> {
   const address = await getBillingWalletAddress(env, operatorAddress);
   const client = getRpcProvider(BASE_CHAIN_ID);
-  const balance = await client.readContract({
-    address: USDC_BASE,
-    abi: ERC20_ABI,
-    functionName: "balanceOf",
-    args: [address],
-    blockTag: "latest",
-  } as any);
-  return BigInt(balance as bigint);
+  try {
+    const balance = await client.readContract({
+      address: USDC_BASE,
+      abi: ERC20_ABI,
+      functionName: "balanceOf",
+      args: [address],
+      blockTag: "latest",
+    } as any);
+    return BigInt(balance as bigint);
+  } catch (error) {
+    throw new Error(sanitizeError(error instanceof Error ? error.message : String(error)));
+  }
 }
 
 /** "$0.0020" → 2000n (USDC has 6 decimals on Base). */

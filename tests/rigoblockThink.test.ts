@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ executeToolCall: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invokeToolCall: vi.fn(), prepareTransaction: vi.fn() }));
 vi.mock("../src/llm/client.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/llm/client.js")>(),
-  executeToolCall: mocks.executeToolCall,
+  invokeToolCall: mocks.invokeToolCall,
+}));
+vi.mock("../src/services/transactionPrepare.js", () => ({
+  prepareTransaction: mocks.prepareTransaction,
 }));
 
 import { RigoblockThink } from "../src/agent/RigoblockThink.js";
@@ -24,7 +27,13 @@ function browserAgent(): any {
 }
 
 function artifacts() {
-  return { transactions: [], toolCalls: [], modelsUsed: new Set<string>() };
+  return {
+    transactions: [],
+    toolCalls: [],
+    toolFingerprints: new Set<string>(),
+    toolResults: new Map<string, unknown>(),
+    modelsUsed: new Set<string>(),
+  };
 }
 
 describe("RigoblockThink native turn configuration", () => {
@@ -36,13 +45,50 @@ describe("RigoblockThink native turn configuration", () => {
     expect(configuration.internalPayment).toBe(true);
   });
 
-  it("returns deterministic decoded tool errors to Think", async () => {
+  it("passes the shared tool error response to Think without rewriting it", async () => {
     const agent = browserAgent();
     const revert = "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000568656c6c6f000000000000000000000000000000000000000000000000000000";
-    mocks.executeToolCall.mockRejectedValue(new Error(`execution reverted: ${revert}`));
+    mocks.invokeToolCall.mockRejectedValue(new Error(`execution reverted: ${revert}`));
     const result = await agent.executeRigoblockTool({ context }, artifacts(), "get_swap_quote", {});
-    expect(result.error).toBe(true);
-    expect(result.message).toBe("Error: Contract reverted: hello");
+    expect(result.error).toEqual({
+      code: "TOOL_EXECUTION_FAILED",
+      message: "Contract reverted: hello",
+      status: 500,
+    });
+    expect(result.message).toBe("Contract reverted: hello");
+  });
+
+  it("executes an identical tool request only once per turn", async () => {
+    mocks.invokeToolCall.mockClear();
+    mocks.prepareTransaction.mockClear();
+    const agent = browserAgent();
+    const turnArtifacts = artifacts();
+    const transaction = {
+      from: operatorAddress,
+      to: context.vaultAddress,
+      data: "0xac9650d8",
+      value: "0x0",
+      chainId: 1,
+      gas: "0x5208",
+      maxFeePerGas: "0x1",
+      maxPriorityFeePerGas: "0x1",
+      description: "Swap",
+      navShieldChecked: true,
+    };
+    mocks.invokeToolCall.mockResolvedValue({
+      message: "Swap ready",
+      transaction: { to: context.vaultAddress, data: "0xac9650d8", value: "0x0", description: "Swap" },
+    });
+    mocks.prepareTransaction.mockResolvedValue({ tx: transaction });
+
+    const first = await agent.executeRigoblockTool({ context }, turnArtifacts, "get_swap_quote", { amount: "1" });
+    const second = await agent.executeRigoblockTool({ context }, turnArtifacts, "get_swap_quote", { amount: "1" });
+
+    expect(second).toBe(first);
+    expect(mocks.invokeToolCall).toHaveBeenCalledOnce();
+    expect(mocks.prepareTransaction).toHaveBeenCalledOnce();
+    expect(turnArtifacts.transactions).toEqual([transaction]);
+    expect(turnArtifacts.toolCalls).toHaveLength(1);
   });
 
   it("does not reserve server-paid inference when the user supplies a provider key", async () => {
@@ -77,6 +123,23 @@ describe("RigoblockThink native turn configuration", () => {
     expect(model.specificationVersion).toBe("v4");
   });
 
+  it("resolves GLM through the same native model path without custom handling", () => {
+    const agent = browserAgent();
+    agent.env = { AI: {} };
+    const model = agent.resolveModel("@cf/zai-org/glm-4.7-flash");
+    expect(model).toBeDefined();
+    expect(model.specificationVersion).toBe("v4");
+  });
+
+  it("defaults to DeepSeek V4.1 Flash through the same native model path", () => {
+    const agent = browserAgent();
+    agent.env = { AI: {} };
+    const model = agent.resolveModel(agent.getModel());
+    expect(model).toBeDefined();
+    expect(model.modelId).toBe("@cf/deepseek-ai/deepseek-v4.1-flash-1017");
+    expect(model.specificationVersion).toBe("v4");
+  });
+
   it("enables Think-native session compaction", () => {
     const agent = browserAgent();
     const session = {
@@ -103,13 +166,39 @@ describe("RigoblockThink native turn configuration", () => {
     const metadata = config.messageMetadata({
       part: {
         type: "finish",
-        totalUsage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 20 },
+        totalUsage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          inputTokenDetails: { cacheReadTokens: 40 },
+        },
       },
     }).rigoblock;
     expect(metadata.requestId).toBe("turn-1");
     expect(metadata.usage).toEqual({ inputTokens: 100, cachedInputTokens: 40, outputTokens: 20 });
     expect(metadata.context.aiApiKey).toBeUndefined();
     expect(config.tools.get_swap_quote).toBeDefined();
+  });
+
+  it("passes the complete tool catalog to Think without pre-routing the user intent", async () => {
+    const agent = browserAgent();
+    Object.defineProperty(agent, "name", { value: "request:test" });
+    Object.defineProperty(agent, "activeTurnMetadata", {
+      value: { rigoblock: { context, aiApiKey: "user-provider-key" } },
+    });
+
+    const config = await agent.beforeTurn({
+      requestId: "turn-tools",
+      continuation: false,
+      messages: [{ role: "user", content: "sell 60 GRG for ETH on Base using 0x" }],
+      body: {},
+    });
+
+    expect(config.tools.build_vault_swap).toBeDefined();
+    expect(config.tools.verify_token).toBeDefined();
+    expect(config.tools.hyperliquid_limit_order).toBeDefined();
+    expect(config.tools.gmx_increase_position).toBeDefined();
+    expect(config.activeTools).toContain("build_vault_swap");
+    expect(config.activeTools).toContain("hyperliquid_limit_order");
   });
 
   it("keeps Think error handling synchronous and schedules budget cleanup", () => {
@@ -125,4 +214,5 @@ describe("RigoblockThink native turn configuration", () => {
     expect(kv.get).toHaveBeenCalledWith("budget:turn-1");
     expect(agent.ctx.waitUntil).toHaveBeenCalledOnce();
   });
+
 });

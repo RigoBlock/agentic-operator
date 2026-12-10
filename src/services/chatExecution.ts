@@ -1,5 +1,4 @@
 import type { ChatResponse, Env, RequestContext } from "../types.js";
-import { formatOutcomesMarkdown } from "./execution.js";
 import { runTransactionFlow, type ExecutionHooks } from "./transactionFlow.js";
 
 export async function finalizeChatResponse(
@@ -26,7 +25,6 @@ export async function finalizeChatResponse(
   );
   if (result.kind === "pending_confirmation") {
     response.operationId = result.operationId;
-    response.reply = result.reply;
     return response;
   }
 
@@ -46,6 +44,5 @@ export async function finalizeChatResponse(
       response.transactions = undefined;
     }
   }
-  response.reply = formatOutcomesMarkdown(outcomes);
   return response;
 }

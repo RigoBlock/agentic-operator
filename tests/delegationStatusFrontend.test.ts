@@ -20,11 +20,15 @@ vi.mock("../public/frontend/state.js", () => ({
   setAutoExecuteMode: vi.fn(),
   setDelegationState: vi.fn((value) => { appState.delegationState = value; }),
   vaultInput: { value: "0x2222222222222222222222222222222222222222" },
-  CHAIN_NAMES: { 1: "Ethereum" },
+  CHAIN_NAMES: { 1: "Ethereum", 8453: "Base", 42161: "Arbitrum" },
   escapeHtml: (value) => String(value),
   apiHeaders: () => headers,
   currentChainId: 1,
-  MAINNET_CHAINS_LIST: [],
+  MAINNET_CHAINS_LIST: [
+    { id: 1, name: "Ethereum" },
+    { id: 8453, name: "Base" },
+    { id: 42161, name: "Arbitrum" },
+  ],
   copyToClipboard: vi.fn(),
 }));
 vi.mock("../public/frontend/api.js", () => ({
@@ -48,8 +52,15 @@ describe("delegation status authentication", () => {
       enabled: true,
       isActiveOnChain: true,
       isActiveInKV: true,
-      delegatedChains: [1],
-      activeChains: [1],
+      delegatedChains: [1, 8453],
+      activeChains: [1, 8453],
+      agentAddress: "0xA6f7a3Fffa8974b991d41B75Ec41fBCc3587687B",
+      onChainStatus: { undelegatedSelectors: [] },
+      allChainsStatus: {
+        1: { delegatedCount: 1, missingCount: 0, allDelegated: true },
+        8453: { delegatedCount: 1, missingCount: 0, allDelegated: true },
+        42161: { delegatedCount: 0, missingCount: 0, allDelegated: false, unavailable: true, error: "RPC unavailable" },
+      },
       isOwner: true,
       telegramPaired: true,
     }));
@@ -63,10 +74,17 @@ describe("delegation status authentication", () => {
 
     expect(ensureSession).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toContain("verify=true&allChains=true");
     expect(fetchMock.mock.calls[0][1].headers).toEqual(headers);
     expect(document.getElementById("telegram-section").style.display).not.toBe("none");
     expect(document.getElementById("telegram-status-text").textContent).toBe("Linked");
     expect(document.getElementById("telegram-pair-btn").style.display).toBe("none");
     expect(document.getElementById("telegram-reset-btn").style.display).not.toBe("none");
+    expect(document.getElementById("agent-addr").textContent).toBe("Agent: 0xA6f7...687B");
+
+    const chips = document.getElementById("delegation-chain-chips");
+    expect(chips.querySelector(".chain-chip.active")?.textContent).not.toContain("unknown");
+    expect(chips.querySelector(".chain-chip.unavailable")?.textContent).toContain("Arbitrum (unknown)");
+    expect(chips.querySelector(".chain-chip.unavailable")?.getAttribute("title")).toBe("RPC unavailable");
   });
 });

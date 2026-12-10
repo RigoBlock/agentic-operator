@@ -7,16 +7,10 @@ vi.mock("../src/services/vault.js", async (importOriginal) => ({
 }));
 
 import { app } from "../src/index.js";
+import { createValidTestEnv } from "./testEnv.js";
 
 const VAULT = "0xEfa4bDf566aE50537A507863612638680420645C";
-const env = {
-  KV: {} as KVNamespace,
-  ALCHEMY_API_KEY: "test",
-  UNISWAP_API_KEY: "test",
-  ZEROX_API_KEY: "test",
-  CDP_API_KEY_ID: "",
-  CDP_API_KEY_SECRET: "",
-} as any;
+const env = createValidTestEnv();
 
 describe("vault lookup failures", () => {
   beforeEach(() => {
