@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAgent } from 'agents/react';
 import { useAgentChat } from '@cloudflare/think/react';
@@ -18,6 +18,21 @@ import { ConversationSidebar } from './conversations-ui.jsx';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
 const onboardingMarkup = chatEl.innerHTML;
+const THINKING_ID = 'thinking-indicator';
+
+function showThinking() {
+  if (document.getElementById(THINKING_ID)) return;
+  const indicator = document.createElement('div');
+  indicator.id = THINKING_ID;
+  indicator.className = 'msg system';
+  indicator.textContent = 'Analyzing...';
+  chatEl.appendChild(indicator);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function clearThinking() {
+  document.getElementById(THINKING_ID)?.remove();
+}
 
 function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   const agent = useAgent({
@@ -45,6 +60,7 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
       };
     },
     onTurnEnd: async (event) => {
+      if (!event.replay) clearThinking();
       if (event.outcome === 'completed' && !event.replay) {
         await handleChatResponse(await agent.call('getBrowserResponse', [event.requestId]));
       } else if (event.outcome === 'error' && !event.replay && event.error) {
@@ -52,6 +68,7 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
       }
     },
   });
+  const assistantCountAtSend = useRef(0);
 
   useEffect(() => {
     if (agent.connectionError) {
@@ -61,6 +78,12 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
   }, [agent.connectionError]);
 
   useEffect(() => {
+    const assistantMessages = chat.messages.filter((message) => message.role === 'assistant');
+    const latestAssistant = assistantMessages.at(-1);
+    if (assistantMessages.length > assistantCountAtSend.current &&
+      latestAssistant?.parts.some((part) => part.type === 'text' && part.text)) {
+      clearThinking();
+    }
     chatEl.innerHTML = '';
     for (const message of chat.messages) {
       if (message.role !== 'user' && message.role !== 'assistant') continue;
@@ -88,8 +111,13 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
         openWalletPicker();
         return;
       }
+      assistantCountAtSend.current = chat.messages.filter((message) => message.role === 'assistant').length;
+      showThinking();
       await ensureOperatorSession();
-      if (!(await ensureChatCredits())) return;
+      if (!(await ensureChatCredits())) {
+        clearThinking();
+        return;
+      }
       commandHistory.push(text);
       setHistoryIndex(-1);
       setHistoryDraft('');
@@ -97,6 +125,7 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
       inputEl.style.height = 'auto';
       await chat.sendMessage({ text });
     } catch (error) {
+      clearThinking();
       appendMessage('system', error instanceof Error ? error.message : String(error));
     }
   };
@@ -130,11 +159,17 @@ function App() {
         return;
       }
       try {
+        showThinking();
         await ensureOperatorSession();
-        if (!(await ensureChatCredits())) return;
+        if (!(await ensureChatCredits())) {
+          clearThinking();
+          return;
+        }
         const conversation = await createConversation({ title: text.slice(0, 60) });
         if (conversation) setInitialMessage(text);
+        else clearThinking();
       } catch (error) {
+        clearThinking();
         appendMessage('system', error instanceof Error ? error.message : String(error));
       }
     };

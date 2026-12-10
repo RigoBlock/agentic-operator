@@ -1,5 +1,5 @@
 const API_BASE = "https://api.telegram.org/bot";
-export const WEBHOOK_URL_KV_KEY = "tg-webhook-url";
+export const TELEGRAM_AGENT_NAME = "telegram-v2";
 
 async function callTg<T = unknown>(
   token: string,
@@ -16,16 +16,34 @@ async function callTg<T = unknown>(
   return data.result as T;
 }
 
+export interface TelegramReplyMarkup {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+}
+
 export function sendMessage(
   token: string,
   chatId: number,
   text: string,
+  replyMarkup?: TelegramReplyMarkup,
 ): Promise<unknown> {
   return callTg(token, "sendMessage", {
     chat_id: chatId,
     text,
     parse_mode: "HTML",
     disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+export function answerCallbackQuery(token: string, callbackQueryId: string): Promise<unknown> {
+  return callTg(token, "answerCallbackQuery", { callback_query_id: callbackQueryId });
+}
+
+export function clearReplyMarkup(token: string, chatId: number, messageId: number): Promise<unknown> {
+  return callTg(token, "editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: { inline_keyboard: [] },
   });
 }
 
@@ -38,29 +56,15 @@ export function setWebhook(token: string, url: string, secret?: string): Promise
   });
 }
 
-export async function deriveWebhookSecret(secret: string): Promise<string> {
-  const data = new TextEncoder().encode(`tg-webhook-secret:${secret}`);
-  const hash = await crypto.subtle.digest("SHA-256", data);
-  const bytes = new Uint8Array(hash);
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-  return Array.from(bytes.slice(0, 32), (byte) => chars[byte % chars.length]).join("");
-}
-
-export async function getWebhookSecret(env: {
-  TELEGRAM_WEBHOOK_SECRET?: string;
-  CDP_WALLET_SECRET?: string;
-}): Promise<string | undefined> {
-  return env.TELEGRAM_WEBHOOK_SECRET ||
-    (env.CDP_WALLET_SECRET ? deriveWebhookSecret(env.CDP_WALLET_SECRET) : undefined);
+export function getWebhookSecret(env: { TELEGRAM_WEBHOOK_SECRET?: string }): string | undefined {
+  return env.TELEGRAM_WEBHOOK_SECRET;
 }
 
 export async function ensureWebhookRegistered(
   token: string,
-  kv: KVNamespace,
+  url: string,
   secret?: string,
 ): Promise<void> {
-  const url = await kv.get(WEBHOOK_URL_KV_KEY);
-  if (!url) return;
   try {
     await setWebhook(token, url, secret);
   } catch (error) {

@@ -4,6 +4,7 @@
 # cp .dev.vars.example .dev.vars
 
 PUBLIC_ORIGIN=http://localhost:8787
+TELEGRAM_WEBHOOK_URL=https://trader.rigoblock.com/messengers/telegram/webhook
 OPENAI_API_KEY=sk-...
 UNISWAP_API_KEY=your-uniswap-api-key
 ZEROX_API_KEY=your-0x-api-key
@@ -13,6 +14,9 @@ CDP_API_KEY_ID=your-cdp-api-key-id
 CDP_API_KEY_SECRET=your-cdp-api-key-secret
 CDP_WALLET_SECRET=your-cdp-wallet-secret
 COINGECKO_API_KEY=your-coingecko-api-key
+TELEGRAM_BOT_TOKEN=your-telegram-bot-token
+TELEGRAM_BOT_USERNAME=your-telegram-bot-username
+TELEGRAM_WEBHOOK_SECRET=your-telegram-webhook-secret
 
 # Deployment environment. The ONLY value that enables the escape hatches below
 # is exactly "development" (enforced in src/services/devMode.ts). Keep this in

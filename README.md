@@ -269,16 +269,19 @@ npx wrangler secret put UNISWAP_API_KEY
 npx wrangler secret put ALCHEMY_API_KEY
 npx wrangler secret put ZEROX_API_KEY
 npx wrangler secret put ALCHEMY_GAS_POLICY_ID
-npx wrangler secret put TELEGRAM_BOT_TOKEN        # optional, for Telegram bot
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_BOT_USERNAME     # without @
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 npx wrangler secret put CDP_API_KEY_ID            # CDP Server Wallet
 npx wrangler secret put CDP_API_KEY_SECRET        # CDP Server Wallet
 npx wrangler secret put CDP_WALLET_SECRET         # CDP Server Wallet signing
 ```
 
 Required deployment configuration is validated before every route. Missing or blank
-secrets, bindings, or `PUBLIC_ORIGIN` return a visible `503` listing the missing names;
+secrets, bindings, or public URLs return a visible `503` listing the missing names;
 the Worker does not silently degrade or substitute production configuration in Preview.
-`PUBLIC_ORIGIN` is declared explicitly in both `[vars]` and `[previews.vars]`.
+`PUBLIC_ORIGIN` and the environment-specific `TELEGRAM_WEBHOOK_URL` are declared
+explicitly in both `[vars]` and `[previews.vars]`.
 
 > **Note:** the default LLM is DeepSeek V4.1 Flash, served directly by the Cloudflare AI binding (no API key needed); `OPENAI_API_KEY` is an optional fallback. Set `aiApiKey` + `aiModel` per-request to use OpenAI, Anthropic, or any OpenAI-compatible provider.
 
@@ -343,7 +346,7 @@ triggers, so staging cannot duplicate live production trades.
 | Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
 | Coinbase Developer Platform | Prefer a separate staging project for `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, and `CDP_WALLET_SECRET`. With the same project, deterministic agent/billing wallets can be shared with production. x402 settlement remains real USDC on Base; use small balances and decide whether accounting requires a separate staging recipient/facilitator project. |
 | Uniswap, 0x, CoinGecko | Use separate keys or explicitly share quota. Add the staging origin to each provider's allowlist if origin restrictions are enabled. |
-| Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`, pointed at `https://trader.staging.rigoblock.com/messengers/telegram/webhook`. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |
+| Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`. Keep `TELEGRAM_WEBHOOK_URL` on the custom staging domain and allow its webhook POST path in the zone security rules. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |
 | Hyperliquid / GMX | These APIs normally need no origin allowlist change, but chain reads and writes are real. Use isolated test vaults and small amounts. |
 | Lighter Devnet | Set the three private endpoint secrets separately. A shared devnet reset also affects staging state; use a separate devnet if independent resets are required. Lighter does not use Alchemy sponsorship. |
 | Scheduled strategies / TWAP / NAV sync | Keep staging cron disabled until test vaults, delegation, billing, and notification behavior are verified. Enabling it runs the same strategy engine and can broadcast real transactions. |

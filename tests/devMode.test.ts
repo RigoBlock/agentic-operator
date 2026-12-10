@@ -90,6 +90,20 @@ describe("validateEnvironmentConfig", () => {
     expect(err).not.toContain(base.CDP_API_KEY_SECRET);
   });
 
+  it("validates the complete Telegram configuration together", () => {
+    const err = validateEnvironmentConfig({
+      ...base,
+      TELEGRAM_BOT_TOKEN: undefined,
+      TELEGRAM_BOT_USERNAME: " ",
+      TELEGRAM_WEBHOOK_SECRET: undefined,
+      TELEGRAM_WEBHOOK_URL: undefined,
+    });
+    expect(err).toContain("TELEGRAM_BOT_TOKEN");
+    expect(err).toContain("TELEGRAM_BOT_USERNAME");
+    expect(err).toContain("TELEGRAM_WEBHOOK_SECRET");
+    expect(err).toContain("TELEGRAM_WEBHOOK_URL");
+  });
+
   it("does not silently use the production origin when the Preview origin is dropped", () => {
     const err = validateEnvironmentConfig({ ...base, PUBLIC_ORIGIN: undefined });
     expect(err).toContain("Missing required deployment configuration: PUBLIC_ORIGIN");

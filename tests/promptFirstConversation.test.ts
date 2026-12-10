@@ -72,5 +72,15 @@ describe("prompt-first conversation creation", () => {
     expect(createConversation).toHaveBeenCalledWith({ title: "test new chat" });
     expect(sendMessage).toHaveBeenCalledWith({ text: "test new chat" });
     expect(input.value).toBe("");
+    expect(document.getElementById("thinking-indicator")?.textContent).toBe("Analyzing...");
+
+    await act(async () => {
+      await useAgentChat.mock.calls[0][0].onTurnEnd({
+        outcome: "completed",
+        replay: false,
+        requestId: "turn-1",
+      });
+    });
+    expect(document.getElementById("thinking-indicator")).toBeNull();
   });
 });

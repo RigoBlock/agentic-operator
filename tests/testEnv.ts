@@ -3,6 +3,7 @@ import type { Env } from "../src/types.js";
 export function createValidTestEnv(overrides: Partial<Env> = {}): Env {
   return {
     PUBLIC_ORIGIN: "https://trader.rigoblock.com",
+    TELEGRAM_WEBHOOK_URL: "https://trader.rigoblock.com/messengers/telegram/webhook",
     ALCHEMY_API_KEY: "test-alchemy-key",
     ALCHEMY_GAS_POLICY_ID: "test-gas-policy",
     UNISWAP_API_KEY: "test-uniswap-key",
@@ -10,10 +11,14 @@ export function createValidTestEnv(overrides: Partial<Env> = {}): Env {
     CDP_API_KEY_ID: "test-cdp-key-id",
     CDP_API_KEY_SECRET: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     CDP_WALLET_SECRET: "test-cdp-wallet-secret",
+    TELEGRAM_BOT_TOKEN: "test-telegram-bot-token",
+    TELEGRAM_BOT_USERNAME: "RigoVibeBot",
+    TELEGRAM_WEBHOOK_SECRET: "test-telegram-webhook-secret",
     KV: { get: async () => null } as unknown as KVNamespace,
     ASSETS: {} as Fetcher,
     AI: {} as Ai,
     RIGOBLOCK_AGENT: {} as Env["RIGOBLOCK_AGENT"],
+    RIGOBLOCK_THINK: {} as Env["RIGOBLOCK_THINK"],
     PENDING_OPERATIONS: {} as DurableObjectNamespace,
     INFERENCE_BUDGET: {} as DurableObjectNamespace,
     ...overrides,

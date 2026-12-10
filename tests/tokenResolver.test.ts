@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { initTokenResolver, resolveTokenBySymbol, verifyAndRegisterToken, clearTokenResolverCache } from "../src/services/tokenResolver.js";
+import { initTokenResolver, resolveTokenBySymbol, verifyAndRegisterToken, clearTokenResolverCache, getRegisteredTokenSymbol, registerVerifiedTokenAddress } from "../src/services/tokenResolver.js";
 
 function makeMockKv() {
   const store = new Map<string, string>();
@@ -7,6 +7,7 @@ function makeMockKv() {
     get: vi.fn(async (key: string) => store.get(key) ?? null),
     put: vi.fn(async (key: string, value: string) => { store.set(key, value); }),
     delete: vi.fn(async (key: string) => { store.delete(key); }),
+    list: vi.fn(),
     _store: store,
   };
 }
@@ -123,6 +124,23 @@ describe("verifyAndRegisterToken", () => {
     vi.stubGlobal("fetch", vi.fn());
   });
 
+  it("resolves a symbol from a verified KV registration after the memory cache is cleared", async () => {
+    const kv = makeMockKv();
+    kv.list = vi.fn(async () => ({
+      keys: [{ name: "tokens:8453:GRG" }],
+      list_complete: true,
+      cursor: "",
+    }));
+    initTokenResolver(kv as unknown as KVNamespace);
+    await registerVerifiedTokenAddress(8453, "GRG", "0x09188484e1ab980daef53a9755241d759c5b7d60", "Rigo Token");
+    clearTokenResolverCache();
+
+    await expect(getRegisteredTokenSymbol(8453, "0x09188484e1ab980daef53a9755241d759c5b7d60"))
+      .resolves.toBe("GRG");
+    await expect(getRegisteredTokenSymbol(8453, "0x0000000000000000000000000000000000000001"))
+      .resolves.toBeUndefined();
+  });
+
   it("verifies a name with CoinGecko and stores the mapping", async () => {
     const kv = makeMockKv();
     initTokenResolver(kv as unknown as KVNamespace);
@@ -166,6 +184,19 @@ describe("CoinGecko API resilience", () => {
 
     await expect(resolveTokenBySymbol(1, "LIT")).rejects.toThrow(/rate-limited/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a transient 403 once and reports access denial rather than a rate limit", async () => {
+    const kv = makeMockKv();
+    initTokenResolver(kv as unknown as KVNamespace);
+
+    const fetchMock = vi.fn(async () => new Response("forbidden", { status: 403, statusText: "Forbidden" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const error = await resolveTokenBySymbol(1, "LIT").catch((err) => err);
+    expect(error.message).toContain("denied the request");
+    expect(error.message).not.toContain("rate-limited");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("sends no auth headers when no API key is configured", async () => {

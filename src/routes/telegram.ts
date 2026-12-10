@@ -4,9 +4,18 @@ import type { AppVariables, Env } from "../types.js";
 import {
   setWebhook,
   getWebhookSecret,
-  WEBHOOK_URL_KV_KEY,
+  sendMessage,
+  answerCallbackQuery,
+  clearReplyMarkup,
+  escapeHtml,
 } from "../services/telegram.js";
-import { createPairingCode, verifyPairingCode } from "../services/telegramPairing.js";
+import { createPairingCode, getTelegramUser, verifyPairingCode } from "../services/telegramPairing.js";
+import { cancelPendingOperation } from "../services/pendingOperation.js";
+import { executeStoredSimulation, formatOutcomesMarkdown } from "../services/execution.js";
+import { signBillingPayment } from "../services/billing.js";
+import { settleInternalX402Payment, verifyInternalX402Payment } from "../middleware/x402.js";
+import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
+import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
 
@@ -19,23 +28,85 @@ export async function handleTelegramPairing(
     message?: { text?: string; chat: { id: number }; from?: { id: number; username?: string } };
   }>().catch(() => null);
   const message = update?.message;
-  const code = message?.text?.match(/^\/(?:start|pair)(?:@\w+)?\s+([A-Z0-9]{6})(?:\s|$)/i)?.[1];
-  if (!message || !code || !message.from) return null;
-  const secret = await getWebhookSecret(c.env);
+  const text = message?.text?.trim();
+  if (!message || !message.from || !/^\/(?:start|pair)(?:@\w+)?(?:\s|$)/i.test(text || "")) return null;
+  const secret = getWebhookSecret(c.env);
   if (c.req.header("x-telegram-bot-api-secret-token") !== secret) {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  const result = await verifyPairingCode(
-    c.env.KV,
-    code,
-    message.from.id,
-    message.from.username,
-  );
-  await fetch(`https://api.telegram.org/bot${c.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: message.chat.id, text: result.message }),
-  });
+  const code = text!.match(/^\/(?:start|pair)(?:@\w+)?\s+([A-Z0-9]{6})(?:\s|$)/i)?.[1];
+  let responseText: string;
+  if (code) {
+    const result = await verifyPairingCode(c.env.KV, code, message.from.id, message.from.username);
+    responseText = result.message;
+  } else {
+    const user = await getTelegramUser(c.env.KV, message.from.id);
+    const vault = user?.vaults[user.activeVaultIndex];
+    responseText = vault
+      ? `✅ Telegram is linked. Active vault: "${vault.name}".`
+      : "Telegram is not linked. Generate a pairing code in Rigoblock Settings and open the provided link.";
+  }
+  await sendMessage(c.env.TELEGRAM_BOT_TOKEN!, message.chat.id, escapeHtml(responseText));
+  return c.json({ ok: true });
+}
+
+export async function handleTelegramAction(
+  c: Context<{ Bindings: Env; Variables: AppVariables }>,
+): Promise<Response | null> {
+  const update = await c.req.raw.clone().json<{
+    callback_query?: {
+      id: string;
+      data?: string;
+      from: { id: number };
+      message?: { chat: { id: number }; message_id: number };
+    };
+  }>().catch(() => null);
+  const query = update?.callback_query;
+  if (!query) return null;
+  if (c.req.header("x-telegram-bot-api-secret-token") !== getWebhookSecret(c.env)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const [action, operationId] = query.data?.split(":") ?? [];
+  if (!query.message || !operationId || (action !== "exec" && action !== "cancel")) {
+    return c.json({ error: "Unknown transaction action" }, 400);
+  }
+
+  const token = c.env.TELEGRAM_BOT_TOKEN!;
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+  await answerCallbackQuery(token, query.id);
+  if (action === "exec") {
+    await clearReplyMarkup(token, chatId, messageId);
+    await sendMessage(token, chatId, "⏳ Broadcasting transaction…");
+  }
+  try {
+    const user = await getTelegramUser(c.env.KV, query.from.id);
+    const vault = user?.vaults[user.activeVaultIndex];
+    if (!user || !vault) throw new Error("Pair a vault from the Rigoblock web app before using Telegram.");
+    if (action === "cancel") {
+      await cancelPendingOperation(c.env, operationId);
+      await clearReplyMarkup(token, chatId, messageId);
+      await sendMessage(token, chatId, "❌ Transaction cancelled.");
+      return c.json({ ok: true });
+    }
+    const env: Env = { ...c.env, requestCache: new Map() };
+    const outcomes = await executeStoredSimulation(
+      env,
+      operationId,
+      vault.address,
+      vault.operatorAddress || user.operatorAddress,
+      env.requestCache,
+    );
+    const operatorAddress = vault.operatorAddress || user.operatorAddress;
+    const { paymentSignature } = await signBillingPayment(env, operatorAddress, "POST", "/api/delegation/execute");
+    const payment = await verifyInternalX402Payment(env, "POST", "/api/delegation/execute", paymentSignature);
+    await settleInternalX402Payment(env, payment, {
+      [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount: DELEGATED_EXECUTION_X402_PRICE }),
+    });
+    await sendMessage(token, chatId, escapeHtml(formatOutcomesMarkdown(outcomes)));
+  } catch (error) {
+    await sendMessage(token, chatId, escapeHtml(sanitizeError(error instanceof Error ? error.message : "Internal error")));
+  }
   return c.json({ ok: true });
 }
 
@@ -63,6 +134,11 @@ telegram.post("/pair", async (c) => {
       preferredChainId: body.chainId,
     });
 
+    if (c.env.TELEGRAM_BOT_TOKEN) {
+      const webhookSecret = await getWebhookSecret(c.env);
+      await setWebhook(c.env.TELEGRAM_BOT_TOKEN, c.env.TELEGRAM_WEBHOOK_URL!, webhookSecret);
+    }
+
     const code = await createPairingCode(
       c.env.KV,
       body.operatorAddress as Address,
@@ -70,17 +146,6 @@ telegram.post("/pair", async (c) => {
       body.vaultName,
       body.chainId,
     );
-
-    if (c.env.TELEGRAM_BOT_TOKEN) {
-      try {
-        const webhookSecret = await getWebhookSecret(c.env);
-        const webhookUrl = `${new URL(c.req.url).origin}/messengers/telegram/webhook`;
-        await setWebhook(c.env.TELEGRAM_BOT_TOKEN, webhookUrl, webhookSecret);
-        await c.env.KV.put(WEBHOOK_URL_KV_KEY, webhookUrl);
-      } catch (err) {
-        console.warn(`[telegram] Webhook registration failed on pair: ${err}`);
-      }
-    }
 
     return c.json({ code });
   } catch (err) {
@@ -105,14 +170,9 @@ const setupHandler = async (c: Context<{ Bindings: Env; Variables: AppVariables 
   const token = c.env.TELEGRAM_BOT_TOKEN;
   if (!token) return c.json({ error: "TELEGRAM_BOT_TOKEN not set" }, 400);
 
-  const body = await c.req.json<{ url?: string }>().catch(() => ({} as { url?: string }));
-  const host = body.url || new URL(c.req.url).origin;
-  const webhookUrl = `${host}/messengers/telegram/webhook`;
-
   const secret = await getWebhookSecret(c.env);
-  await setWebhook(token, webhookUrl, secret);
-  await c.env.KV.put(WEBHOOK_URL_KV_KEY, webhookUrl);
-  return c.json({ ok: true, webhookUrl });
+  await setWebhook(token, c.env.TELEGRAM_WEBHOOK_URL!, secret);
+  return c.json({ ok: true, webhookUrl: c.env.TELEGRAM_WEBHOOK_URL });
 };
 
 telegram.post("/setup", setupHandler);

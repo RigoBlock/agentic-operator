@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   verifyOperatorRequestAuth: vi.fn(),
   verifyOperatorOwnership: vi.fn(),
   cancelPendingOperation: vi.fn(),
+  getAgentByName: vi.fn(),
+  resetTelegramThread: vi.fn(),
+  telegramUserId: vi.fn(),
   executeStoredSimulation: vi.fn(),
   formatOutcomesMarkdown: vi.fn(),
 }));
@@ -20,6 +23,15 @@ vi.mock("../src/services/auth.js", () => ({
       this.status = status;
     }
   },
+}));
+
+vi.mock("agents", () => ({
+  getAgentByName: mocks.getAgentByName,
+}));
+
+vi.mock("../src/services/telegramPairing.js", () => ({
+  getTelegramUser: vi.fn(),
+  getTelegramUserIdByAddress: mocks.telegramUserId,
 }));
 
 vi.mock("../src/services/execution.js", async (importOriginal) => {
@@ -82,6 +94,9 @@ describe("POST /api/delegation/execute stored-operation boundary", () => {
     mocks.verifyOperatorRequestAuth.mockResolvedValue(undefined);
     mocks.verifyOperatorOwnership.mockResolvedValue(undefined);
     mocks.cancelPendingOperation.mockResolvedValue(undefined);
+    mocks.resetTelegramThread.mockResolvedValue(undefined);
+    mocks.getAgentByName.mockResolvedValue({ resetTelegramThread: mocks.resetTelegramThread });
+    mocks.telegramUserId.mockResolvedValue(123);
     mocks.formatOutcomesMarkdown.mockReturnValue("Stored transaction confirmed");
     mocks.executeStoredSimulation.mockResolvedValue([
       {
@@ -174,6 +189,27 @@ describe("POST /api/delegation/execute stored-operation boundary", () => {
       preferredChainId: 8453,
     });
     expect(mocks.cancelPendingOperation).toHaveBeenCalledWith(expect.objectContaining({ KV: kv }), "operation-1");
+  });
+
+  it("clears Think messenger history when resetting Telegram pairing", async () => {
+    const res = await app.request(
+      "/api/delegation/telegram-reset",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          operatorAddress: OPERATOR,
+          vaultAddress: VAULT,
+          authSignature: "0xdeadbeef",
+          authTimestamp: Date.now(),
+        }),
+      },
+      { KV: kv, RIGOBLOCK_AGENT: {} } as any,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.getAgentByName).toHaveBeenCalledWith({}, "telegram-v2");
+    expect(mocks.resetTelegramThread).toHaveBeenCalledWith(123);
   });
 
   it("rejects an unknown or already-consumed operation", async () => {

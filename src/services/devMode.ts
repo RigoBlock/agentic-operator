@@ -19,7 +19,7 @@
 
 import type { Env } from "../types.js";
 import { getEnv } from "./envContext.js";
-import { REQUIRED_DEPLOYMENT_CONFIG } from "./requiredConfig.js";
+import { getMissingConfig, REQUIRED_DEPLOYMENT_CONFIG } from "./requiredConfig.js";
 
 export const DEV_ESCAPE_HATCHES = [
   "TELEGRAM_ALLOW_UNAUTHENTICATED_WEBHOOK",
@@ -66,10 +66,7 @@ export function isDevEscapeHatchEnabled(
  * Returns null when the configuration is consistent.
  */
 export function validateEnvironmentConfig(env: Env): string | null {
-  const missing = REQUIRED_DEPLOYMENT_CONFIG.filter((key) => {
-    const value = env[key];
-    return value == null || (typeof value === "string" && value.trim().length === 0);
-  });
+  const missing = getMissingConfig(env, REQUIRED_DEPLOYMENT_CONFIG);
   if (missing.length > 0) {
     return `Missing required deployment configuration: ${missing.join(", ")}. ` +
       "Set every listed variable/binding before serving requests.";

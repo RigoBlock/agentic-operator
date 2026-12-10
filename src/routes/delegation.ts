@@ -38,6 +38,8 @@ import { checkAgentBalance, checkPendingTxStatus, executeStoredSimulation, forma
 import { ExecutionError } from "../services/executionError.js";
 import { sanitizeError } from "../config.js";
 import { getTelegramUser, getTelegramUserIdByAddress } from "../services/telegramPairing.js";
+import { TELEGRAM_AGENT_NAME } from "../services/telegram.js";
+import { getAgentByName } from "agents";
 import { cancelPendingOperation } from "../services/pendingOperation.js";
 import type { Address, Hex } from "viem";
 
@@ -745,6 +747,11 @@ delegation.post("/telegram-reset", async (c) => {
     const userId = await getTelegramUserIdByAddress(c.env.KV, addr);
     if (!userId) {
       return c.json({ ok: true, message: "No Telegram pairing found for this address." });
+    }
+
+    if (c.env.RIGOBLOCK_AGENT) {
+      const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, TELEGRAM_AGENT_NAME);
+      await agent.resetTelegramThread(userId);
     }
 
     const user = await getTelegramUser(c.env.KV, userId);

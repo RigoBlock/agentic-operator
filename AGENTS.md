@@ -25,9 +25,10 @@ Direct tool prices are selected from `toolName` (special prices include quote $0
 oracle $0.0023, deployment $0.0026). Every registered base/skill tool has a unique price in
 one-micro-USDC increments, while unregistered future tools use the fallback. One chat request
 may still call several tools, so use `toolCalls` for the execution sequence and
-`PAYMENT-RESPONSE` for settlement telemetry. The $0.003 chat floor covers the minimum
-LLM-backed request overhead. Stored-operation execution has its own independent $0.002706
-tariff—it does not reuse the preparation tool's price or the LLM floor. The dedicated endpoint
+`PAYMENT-RESPONSE` for settlement telemetry. LLM-backed chat adds a $0.001 base request
+fee to reported token usage with a 10% markup, capped at $0.20; tool-only requests keep
+their exact tool price. Stored-operation execution has its own independent $0.002706
+tariff—it does not reuse the preparation tool's price or inference usage. The dedicated endpoint
 is `/api/delegation/execute`; legacy `/api/chat`
 `operationId` confirmations use that same execution tariff. Chain `8453` in the x402
 configuration refers to Base, the USDC payment network—not the vault transaction chain.
@@ -113,12 +114,27 @@ One bot has one webhook URL, so production
 and Preview cannot consume updates concurrently with the same bot; use a separate Preview bot.
 
 Think Messengers owns normal Telegram webhook handling, per-thread conversations,
-streaming, and delivery. Only `/start CODE` and `/pair CODE` are intercepted for
-deterministic vault pairing. The webhook transport is public, but Telegram chat and
+streaming, and delivery. Dynamic sub-agent bootstrap requires the actual `RigoblockThink`
+class export and DO namespace; the legacy `RigoblockAgent` namespace remains for existing
+browser conversations. `TELEGRAM_WEBHOOK_URL` is the environment-specific custom-domain
+webhook; pairing and cron use that same value. The zone security rule must allow POST
+to `/messengers/telegram/webhook` on that hostname.
+Each private Telegram thread has an isolated messenger sub-agent and transcript under
+the root `telegram-v2` agent. Think's native `conversation(event)` resolver loads the
+pairing and stores the active vault configuration in that exact sub-agent; turn setup
+does not depend on `ctx.messenger` or `getMessengerContext()`. `/start CODE` and
+`/pair CODE` perform deterministic, persistence-checked vault pairing; plain `/start`
+reports the actual KV-backed status
+without inference. Reset deletes that thread's sub-agent through the root agent. The
+webhook transport is public, but Telegram chat and
 execution confirmations are not payment-exempt. Think preflights the paired operator's
 prefunded billing wallet, then signs, verifies, and settles actual usage through the same
-x402 resource server after the turn.
-Missing funds or verification failure blocks the request. Stored-operation confirmation
+x402 resource server after the turn. Resetting Telegram through Settings clears the pairing and
+Think messenger history, allowing a fresh pair without using BotFather. Prepared delegated
+transactions use the same stored operation and executor on web and Telegram. A small
+Telegram adapter renders Execute/Cancel and consumes that exact operation on callback;
+ordinary Telegram chat remains entirely Think-owned. Missing funds or verification
+failure blocks the request. Stored-operation confirmation
 remains the final execution boundary. Telegram pairings created before auth v3 are rejected
 and must be re-established, so the session upgrade cannot leave a previously linked attacker connected.
 
@@ -296,10 +312,10 @@ not a second Worker. Staging enforces the same real x402 payments and
 transaction safety checks; it is not a free-payment environment. Its cron
 trigger is disabled to prevent duplicate live strategies.
 
-Required secrets, bindings, and `PUBLIC_ORIGIN` are validated before every route.
-Missing or blank values return a visible `503` naming the absent configuration;
-Preview never silently falls back to production secrets or origin. `PUBLIC_ORIGIN`
-is explicit in both `[vars]` and `[previews.vars]`.
+Required secrets, bindings, `PUBLIC_ORIGIN`, and `TELEGRAM_WEBHOOK_URL` are validated
+before every route. Missing or blank values return a visible `503` naming the absent
+configuration; Preview never silently falls back to production secrets or origin. Both
+URLs are explicit in `[vars]` and `[previews.vars]`.
 
 The Worker uses partial bundling for startup CPU safety: `build.command`
 prebundles the GMX SDK as `src/services/gmxSdkRuntime.js`, attached as an

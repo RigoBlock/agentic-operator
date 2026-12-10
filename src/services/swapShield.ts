@@ -352,8 +352,8 @@ export async function checkSwapPrice(
         `exceeding the ${normalizedMaxDivergencePct}% tolerance on ${getChainName(chainId)}. ` +
         `This likely indicates significant price impact, a bad route, or stale liquidity.\n\n` +
         `Oracle expected: ${oracleAmountRaw} | DEX quoted: ${dexExpectedOutRaw} (base units)\n\n` +
-        `To proceed, temporarily raise the tolerance above ${divergencePctDisplay}% ` +
-        `(up to ${MAX_TEMP_DIVERGENCE_PCT}% for 10 min) or split the trade into smaller amounts ` +
+        `To proceed, run /swapshield with a tolerance above ${divergencePctDisplay}% ` +
+        `(up to ${MAX_TEMP_DIVERGENCE_PCT}% for 10 min), or split the trade into smaller amounts ` +
         `using a TWAP order to reduce price impact.`,
     };
   }

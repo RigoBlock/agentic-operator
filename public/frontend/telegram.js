@@ -65,6 +65,7 @@ async function resetTelegramPairing() {
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     window.appendMessage('system', data.message || 'Telegram pairing reset.');
+    await window.refreshDelegationStatus?.();
   } catch (err) {
     window.appendMessage('system', 'Reset failed: ' + err.message);
   }

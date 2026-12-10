@@ -1,12 +1,29 @@
 import { describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ invokeToolCall: vi.fn(), prepareTransaction: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invokeToolCall: vi.fn(),
+  prepareTransaction: vi.fn(),
+  finalizeChatResponse: vi.fn(),
+  sendMessage: vi.fn(),
+  recordConversationTitle: vi.fn(),
+  recordConversationTurn: vi.fn(),
+}));
 vi.mock("../src/llm/client.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/llm/client.js")>(),
   invokeToolCall: mocks.invokeToolCall,
 }));
 vi.mock("../src/services/transactionPrepare.js", () => ({
   prepareTransaction: mocks.prepareTransaction,
+}));
+vi.mock("../src/services/chatExecution.js", () => ({
+  finalizeChatResponse: mocks.finalizeChatResponse,
+}));
+vi.mock("../src/services/telegram.js", () => ({
+  sendMessage: mocks.sendMessage,
+}));
+vi.mock("../src/routes/conversations.js", () => ({
+  recordConversationTitle: mocks.recordConversationTitle,
+  recordConversationTurn: mocks.recordConversationTurn,
 }));
 
 import { RigoblockThink } from "../src/agent/RigoblockThink.js";
@@ -22,7 +39,20 @@ const operatorAddress = "0x1111111111111111111111111111111111111111";
 function browserAgent(): any {
   const agent: any = Object.create(RigoblockThink.prototype);
   Object.defineProperty(agent, "state", { value: { operatorAddress } });
-  Object.defineProperty(agent, "messages", { value: [] });
+  Object.defineProperty(agent, "messages", { value: [], writable: true });
+  Object.defineProperty(agent, "ctx", {
+    value: {
+      id: { toString: () => "test-agent-id" },
+      storage: {
+        kv: {
+          get: vi.fn(async () => undefined),
+          put: vi.fn(async () => undefined),
+          delete: vi.fn(async () => undefined),
+        },
+      },
+    },
+    writable: true,
+  });
   return agent;
 }
 
@@ -45,6 +75,53 @@ describe("RigoblockThink native turn configuration", () => {
     expect(configuration.internalPayment).toBe(true);
   });
 
+  it("configures the native per-thread sub-agent from the messenger event", async () => {
+    const agent = browserAgent();
+    const setTelegramConfiguration = vi.fn();
+    agent.subAgent = vi.fn(async () => ({ setTelegramConfiguration }));
+    agent.env = {
+      TELEGRAM_BOT_TOKEN: "token",
+      TELEGRAM_BOT_USERNAME: "RigoVibeBot",
+      TELEGRAM_WEBHOOK_SECRET: "secret",
+      KV: {
+        get: vi.fn(async () => JSON.stringify({
+          telegramUserId: 106610228,
+          operatorAddress,
+          vaults: [{
+            address: context.vaultAddress,
+            chainId: 8453,
+            name: "Pool",
+            operatorAddress,
+          }],
+          activeVaultIndex: 0,
+          authVersion: 3,
+        })),
+      },
+    };
+    const messenger = agent.getMessengers().telegram;
+    const target = await messenger.conversation({
+      messengerId: "telegram",
+      message: { author: { userId: "106610228" } },
+      thread: { id: "telegram:106610228" },
+    });
+    expect(target).toEqual({ target: "subagent", name: "messenger:telegram:telegram:106610228" });
+    expect(agent.subAgent).toHaveBeenCalledWith(RigoblockThink, "messenger:telegram:telegram:106610228");
+    expect(setTelegramConfiguration).toHaveBeenCalledWith(expect.objectContaining({
+      internalPayment: true,
+      context: expect.objectContaining({ chainId: 8453, isBrowserRequest: false }),
+    }));
+  });
+
+  it("uses the sub-agent's stored Telegram configuration without context accessors", async () => {
+    const agent = browserAgent();
+    const stored = {
+      context: { ...context, chainId: 8453, isBrowserRequest: false },
+      internalPayment: true,
+    };
+    agent.ctx.storage.kv.get = vi.fn(async () => stored);
+    expect(await agent.resolveConfiguration({})).toBe(stored);
+  });
+
   it("passes the shared tool error response to Think without rewriting it", async () => {
     const agent = browserAgent();
     const revert = "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000568656c6c6f000000000000000000000000000000000000000000000000000000";
@@ -56,6 +133,15 @@ describe("RigoblockThink native turn configuration", () => {
       status: 500,
     });
     expect(result.message).toBe("Contract reverted: hello");
+  });
+
+  it("delivers safety-setting confirmations through Think notices", async () => {
+    const agent = browserAgent();
+    agent.deliverNotice = vi.fn();
+    const message = "✅ Swap Shield tolerance temporarily set to 30% for 10 minutes.";
+    mocks.invokeToolCall.mockResolvedValue({ message });
+    await agent.executeRigoblockTool({ context }, artifacts(), "set_swap_shield_tolerance", { tolerance: "30%" });
+    expect(agent.deliverNotice).toHaveBeenCalledWith(message, { informModel: true });
   });
 
   it("executes an identical tool request only once per turn", async () => {
@@ -199,6 +285,45 @@ describe("RigoblockThink native turn configuration", () => {
     expect(config.tools.gmx_increase_position).toBeDefined();
     expect(config.activeTools).toContain("build_vault_swap");
     expect(config.activeTools).toContain("hyperliquid_limit_order");
+  });
+
+  it("delivers the shared stored operation as Telegram Execute and Cancel buttons", async () => {
+    const agent = browserAgent();
+    Object.defineProperty(agent, "name", { value: "messenger:telegram:telegram:106610228" });
+    agent.env = { TELEGRAM_BOT_TOKEN: "token" };
+    mocks.sendMessage.mockResolvedValue({});
+    mocks.finalizeChatResponse.mockResolvedValue({ operationId: "operation-1" });
+    await agent.onChatResponse({
+      requestId: "turn-telegram",
+      status: "completed",
+      message: {
+        id: "assistant-telegram",
+        role: "assistant",
+        parts: [{ type: "text", text: "Swap ready" }],
+        metadata: {
+          rigoblock: {
+            transactions: [],
+            toolCalls: [],
+            context: { ...context, operatorAddress, isBrowserRequest: false },
+            internalPayment: false,
+            externalPayment: false,
+            userProvider: false,
+            finalModel: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+            modelsUsed: ["@cf/deepseek-ai/deepseek-v4.1-flash-1017"],
+            usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10 },
+          },
+        },
+      },
+    });
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      "token",
+      106610228,
+      expect.stringContaining("Transaction ready"),
+      { inline_keyboard: [[
+        { text: "✅ Execute", callback_data: "exec:operation-1" },
+        { text: "❌ Cancel", callback_data: "cancel:operation-1" },
+      ]] },
+    );
   });
 
   it("keeps Think error handling synchronous and schedules budget cleanup", () => {

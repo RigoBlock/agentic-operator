@@ -51,6 +51,8 @@ export interface Env {
   PENDING_OPERATIONS?: DurableObjectNamespace;
   /** Think conversation agents. Optional in unit tests that do not use chat. */
   RIGOBLOCK_AGENT?: DurableObjectNamespace<import("./agent/RigoblockThink.js").RigoblockThink>;
+  /** Actual-class namespace required by Think dynamic sub-agent bootstrap. */
+  RIGOBLOCK_THINK?: DurableObjectNamespace<import("./agent/RigoblockThink.js").RigoblockThink>;
   /** Atomic rolling 24-hour inference budget per operator. */
   INFERENCE_BUDGET?: DurableObjectNamespace;
 
@@ -60,6 +62,8 @@ export interface Env {
 
   /** Public deployment origin used for discovery links and provider Origin headers. */
   PUBLIC_ORIGIN?: string;
+  /** Environment-specific Telegram webhook URL used by pairing and cron. */
+  TELEGRAM_WEBHOOK_URL?: string;
 
   // Secrets (wrangler secret put)
   OPENAI_API_KEY?: string;  // Optional fallback LLM provider
@@ -69,9 +73,9 @@ export interface Env {
   COINGECKO_API_KEY?: string; // Optional CoinGecko demo API key (Cloudflare Workers may need it)
   ALCHEMY_GAS_POLICY_ID?: string; // Alchemy Gas Manager policy ID (optional, enables sponsored gas)
   GAS_SPENDING_LIMIT_USD?: string; // Per-wallet daily gas sponsorship limit in USD (default: 5)
-  TELEGRAM_BOT_TOKEN?: string;        // Telegram Bot API token (optional, enables Telegram control)
+  TELEGRAM_BOT_TOKEN?: string;        // Telegram Bot API token; required in deployed environments
   TELEGRAM_BOT_USERNAME?: string;     // Bot username without @, used by Think Messengers
-  TELEGRAM_WEBHOOK_SECRET?: string;   // Dedicated webhook secret (recommended). If absent, falls back to deriving from CDP_WALLET_SECRET.
+  TELEGRAM_WEBHOOK_SECRET?: string;   // Dedicated secret used to verify Telegram webhooks
   // Deployment environment marker. The ONLY value that enables the dev escape
   // hatches below is exactly "development". Unset (production default) means
   // every auth/payment check is enforced. Exists solely in local, gitignored

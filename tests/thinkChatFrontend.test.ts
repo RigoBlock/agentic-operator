@@ -90,6 +90,13 @@ describe("Think empty conversation state", () => {
     expect(appendMessage).toHaveBeenCalledWith("assistant", "Think's interpreted answer.");
     expect(appendMessage).not.toHaveBeenCalledWith("assistant", "Raw tool output that Think must interpret.");
 
+    const input = document.getElementById("input");
+    input.value = "new request";
+    await act(async () => {
+      window.dispatchEvent(new Event("rigoblock:send"));
+    });
+    expect(document.getElementById("thinking-indicator")?.textContent).toBe("Analyzing...");
+
     await act(async () => {
       await useAgentChat.mock.calls[0][0].onTurnEnd({
         outcome: "completed",
@@ -99,5 +106,6 @@ describe("Think empty conversation state", () => {
     });
     expect(call).toHaveBeenCalledWith("getBrowserResponse", ["turn-1"]);
     expect(handleChatResponse).toHaveBeenCalledWith({ reply: "ok" });
+    expect(document.getElementById("thinking-indicator")).toBeNull();
   });
 });

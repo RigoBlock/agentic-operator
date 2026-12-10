@@ -4,7 +4,12 @@ import { Think, type Session, type TurnConfig, type TurnContext } from "@cloudfl
 import { createCompactFunction } from "agents/sessions";
 import { createAI, type CloudflareLanguageModelId } from "agents/models/ai-sdk";
 import { callable } from "agents";
-import type { ThinkMessengers } from "@cloudflare/think/messengers";
+import {
+  defaultConversationName,
+  type MessengerConversationTarget,
+  type MessengerEvent,
+  type ThinkMessengers,
+} from "@cloudflare/think/messengers";
 import telegramMessenger from "@cloudflare/think/messengers/telegram";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import type { Address } from "viem";
@@ -33,6 +38,7 @@ import {
   signBillingPayment,
 } from "../services/billing.js";
 import { getTelegramUser } from "../services/telegramPairing.js";
+import { sendMessage } from "../services/telegram.js";
 import { estimateInferenceCost } from "../services/inferenceCost.js";
 import {
   releaseInferenceBudget,
@@ -133,12 +139,17 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     this.cloudflareAI ??= createAI({ binding: this.getAIBinding() });
     return this.cloudflareAI(
       model as CloudflareLanguageModelId,
-      model.startsWith("@cf/") ? { reasoningEffort: null } : undefined,
+      model.startsWith("@cf/") ? { reasoningEffort: null, sessionAffinity: this.sessionAffinity } : undefined,
     );
   }
 
   async setOperator(operatorAddress: string): Promise<void> {
     if (this.state.operatorAddress !== operatorAddress) this.setState({ operatorAddress });
+  }
+
+  @callable()
+  async resetTelegramThread(telegramUserId: number): Promise<void> {
+    await this.deleteSubAgent(RigoblockThink, `messenger:telegram:telegram:${telegramUserId}`);
   }
 
   getModel(): LanguageModel | string {
@@ -158,6 +169,7 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
         token: this.env.TELEGRAM_BOT_TOKEN,
         userName: this.env.TELEGRAM_BOT_USERNAME,
         secretToken: this.env.TELEGRAM_WEBHOOK_SECRET,
+        conversation: (event) => this.configureTelegramConversation(event),
       }),
     };
   }
@@ -197,26 +209,38 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     })).compactAfter(80_000);
   }
 
-  private async resolveConfiguration(ctx: TurnContext): Promise<TurnConfiguration> {
-    const messenger = ctx.messenger;
-    if (messenger?.author?.userId) {
-      const telegramUser = await getTelegramUser(this.env.KV, Number(messenger.author.userId));
-      const vault = telegramUser?.vaults[telegramUser.activeVaultIndex];
-      if (!telegramUser || !vault) {
-        throw new Error("Pair a vault from the Rigoblock web app before using Telegram.");
-      }
-      return {
-        context: {
-          vaultAddress: vault.address,
-          chainId: vault.chainId,
-          operatorAddress: vault.operatorAddress || telegramUser.operatorAddress,
-          operatorVerified: true,
-          isBrowserRequest: false,
-          executionMode: "delegated",
-        },
-        internalPayment: true,
-      };
+  private async configureTelegramConversation(event: MessengerEvent): Promise<MessengerConversationTarget> {
+    const author = event.message?.author ?? event.action?.user;
+    if (!author?.userId) throw new Error("Telegram user information is unavailable");
+    const telegramUser = await getTelegramUser(this.env.KV, Number(author.userId));
+    const vault = telegramUser?.vaults[telegramUser.activeVaultIndex];
+    if (!telegramUser || !vault) {
+      throw new Error("Pair a vault from the Rigoblock web app before using Telegram.");
     }
+    const name = defaultConversationName(event);
+    const agent = await this.subAgent(RigoblockThink, name);
+    await agent.setTelegramConfiguration({
+      context: {
+        vaultAddress: vault.address,
+        chainId: vault.chainId,
+        operatorAddress: vault.operatorAddress || telegramUser.operatorAddress,
+        operatorVerified: true,
+        isBrowserRequest: false,
+        executionMode: "delegated",
+      },
+      internalPayment: true,
+    });
+    return { target: "subagent", name };
+  }
+
+  @callable()
+  async setTelegramConfiguration(configuration: TurnConfiguration): Promise<void> {
+    await this.ctx.storage.kv.put("telegram:configuration", configuration);
+  }
+
+  private async resolveConfiguration(ctx: TurnContext): Promise<TurnConfiguration> {
+    const telegramConfiguration = await this.ctx.storage.kv.get<TurnConfiguration>("telegram:configuration");
+    if (telegramConfiguration) return telegramConfiguration;
 
     const submitted = this.submittedConfiguration();
     if (submitted) return submitted;
@@ -424,6 +448,9 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
         suggestions: result.suggestions,
         metadata: result.metadata,
       };
+      if (name.startsWith("set_") || name.startsWith("enable_") || name.startsWith("reset_") || name === "disable_nav_shield") {
+        await this.deliverNotice(result.message, { informModel: true });
+      }
       artifacts.toolResults.set(fingerprint, output);
       return output;
     } catch (error) {
@@ -441,6 +468,22 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       textFromParts(result.message.parts),
     );
     if (!metadata || result.status !== "completed") return;
+
+    const finalized = await this.responseForTurn(result.message);
+    if (finalized.operationId) {
+      const chatId = this.name.match(/^messenger:telegram:telegram:(-?\d+)$/)?.[1];
+      if (chatId) {
+        await sendMessage(
+          this.env.TELEGRAM_BOT_TOKEN!,
+          Number(chatId),
+          "🔔 <b>Transaction ready.</b>\nTap ✅ Execute to confirm or ❌ Cancel.",
+          { inline_keyboard: [[
+            { text: "✅ Execute", callback_data: `exec:${finalized.operationId}` },
+            { text: "❌ Cancel", callback_data: `cancel:${finalized.operationId}` },
+          ]] },
+        ).catch((error) => console.warn("[think] Telegram confirmation delivery failed", error));
+      }
+    }
 
     const settlementKey = `settlement:${result.requestId}`;
     if (await this.ctx.storage.kv.get(settlementKey)) return;
@@ -481,6 +524,7 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
   }
 
   onChatError(error: unknown, ctx?: { requestId?: string }): unknown {
+    console.error(`[think] Chat turn failed: ${error instanceof Error ? error.message : String(error)}`, error);
     if (ctx?.requestId) {
       this.ctx.waitUntil((async () => {
         const key = `budget:${ctx.requestId}`;

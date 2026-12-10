@@ -144,6 +144,18 @@ describe("Telegram pairing flow", () => {
     );
   });
 
+  it("does not report success when the pairing record was not persisted", async () => {
+    const failingKv = {
+      ...kv,
+      put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
+        if (key === "tg-user:123456") return;
+        return kv.put(key, value, options);
+      },
+    } as unknown as KVNamespace;
+    const code = await createPairingCode(failingKv, OP, VAULT, "MyPool", CHAIN_ID);
+    await expect(verifyPairingCode(failingKv, code, 123456)).rejects.toThrow("could not be persisted");
+  });
+
   it("verifyPairingCode updates existing user with new vault", async () => {
     const code1 = await createPairingCode(kv, OP, VAULT, "PoolA", CHAIN_ID);
     await verifyPairingCode(kv, code1, 123456);

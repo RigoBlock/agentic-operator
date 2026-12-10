@@ -294,6 +294,7 @@ export const TOKEN_MAP: Record<number, Record<string, `0x${string}`>> = {
     USDC: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     USDbC: "0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA",
     DAI: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb",
+    GRG: "0x09188484e1ab980daef53a9755241d759c5b7d60",
   },
   42161: {
     // Arbitrum One
@@ -389,6 +390,16 @@ export function sanitizeError(raw: string): string {
   });
 
   return raw;
+}
+
+export function getTokenSymbol(chainId: number, address: string): string | undefined {
+  const lower = address.toLowerCase();
+  if (lower === "0x0000000000000000000000000000000000000000" ||
+    lower === "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
+    return getNativeTokenSymbol(chainId);
+  }
+  return Object.entries(TOKEN_MAP[chainId] || {})
+    .find(([, tokenAddress]) => tokenAddress.toLowerCase() === lower)?.[0];
 }
 
 /**

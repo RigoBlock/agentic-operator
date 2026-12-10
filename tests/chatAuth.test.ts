@@ -442,7 +442,7 @@ describe("POST /api/chat auth gate", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0030");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0010");
   });
 
   it("settles paid JSON responses using reported token usage", async () => {
@@ -477,7 +477,7 @@ describe("POST /api/chat auth gate", () => {
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
-    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0045");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0055");
     expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 

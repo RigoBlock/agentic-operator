@@ -172,6 +172,13 @@ export async function verifyPairingCode(
 
   // Reverse lookup: operator address → telegram user ID
   await kv.put(tgAddrKey(pairData.operatorAddress), String(telegramUserId));
+  const [persistedUser, persistedReverse] = await Promise.all([
+    getTelegramUser(kv, telegramUserId),
+    kv.get(tgAddrKey(pairData.operatorAddress)),
+  ]);
+  if (!persistedUser || persistedReverse !== String(telegramUserId)) {
+    throw new Error("Telegram pairing could not be persisted. Please retry with a new code.");
+  }
 
   // Successful pairing clears the failed-attempt counter.
   await kv.delete(attKey);

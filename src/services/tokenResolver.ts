@@ -115,6 +115,13 @@ class CoinGeckoRateLimitError extends Error {
   }
 }
 
+class CoinGeckoAccessDeniedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CoinGeckoAccessDeniedError";
+  }
+}
+
 function getCoinGeckoHeaders(): Record<string, string> | undefined {
   if (!_apiKey) return undefined;
   return { "x-cg-demo-api-key": _apiKey };
@@ -201,6 +208,32 @@ export async function registerVerifiedTokenAddress(
   await storeVerifiedCandidate(chainId, symbol, address, name);
 }
 
+export async function getRegisteredTokenSymbol(
+  chainId: number,
+  address: string,
+): Promise<string | undefined> {
+  const lower = address.toLowerCase();
+  for (const candidates of memoryCache.values()) {
+    const match = candidates.find((candidate) =>
+      candidate.chainId === chainId && candidate.address.toLowerCase() === lower);
+    if (match) return match.symbol;
+  }
+  if (!_kv) return undefined;
+  try {
+    const listed = await _kv.list({ prefix: `${KV_PREFIX}${chainId}:` });
+    for (const key of listed.keys) {
+      const raw = await _kv.get(key.name);
+      if (!raw) continue;
+      const candidates = JSON.parse(raw) as TokenCandidate[];
+      const match = candidates.find((candidate) => candidate.address.toLowerCase() === lower);
+      if (match) return match.symbol;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 async function storeVerifiedCandidate(
   chainId: number,
   symbol: string,
@@ -276,9 +309,16 @@ async function fetchCoinGecko(
     console.warn(
       `[tokenResolver] CoinGecko HTTP ${res.status} for ${url}: ${text.slice(0, 300)}`,
     );
-    if (res.status === 429 || res.status === 403) {
+    if (res.status === 429) {
       throw new CoinGeckoRateLimitError(
-        `CoinGecko rate-limited or blocked this IP (${res.status}) at ${url}. ` +
+        `CoinGecko rate-limited this IP (429) at ${url}. ` +
+          `Please provide the token contract address or exact token name.`,
+      );
+    }
+    if (res.status === 403) {
+      throw new CoinGeckoAccessDeniedError(
+        `CoinGecko denied the request (403) at ${url}. ` +
+          `This may be transient anti-bot filtering or an API credential issue. ` +
           `Please provide the token contract address or exact token name.`,
       );
     }

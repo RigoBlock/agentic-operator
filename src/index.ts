@@ -22,7 +22,7 @@ import { quoteUniswap } from "./routes/quoteUniswap.js";
 import { quote0x } from "./routes/quote0x.js";
 import { delegation } from "./routes/delegation.js";
 import { gasPolicy } from "./routes/gasPolicy.js";
-import { telegram, handleTelegramPairing } from "./routes/telegram.js";
+import { telegram, handleTelegramAction, handleTelegramPairing } from "./routes/telegram.js";
 import { settings } from "./routes/settings.js";
 import { billing } from "./routes/billing.js";
 import { tools as toolsRoute } from "./routes/tools.js";
@@ -38,7 +38,7 @@ import { createOperatorAuthMiddleware } from "./middleware/operatorAuth.js";
 import { runAllSkills } from "./skills/index.js";
 import { getTwapEvents } from "./skills/twap.js";
 import { DEFAULT_TOOL_X402_PRICE } from "./llm/tools.js";
-import { ensureWebhookRegistered, getWebhookSecret } from "./services/telegram.js";
+import { ensureWebhookRegistered, getWebhookSecret, TELEGRAM_AGENT_NAME } from "./services/telegram.js";
 import { withEnv } from "./services/envContext.js";
 import { DEFAULT_PUBLIC_ORIGIN, getPublicOrigin, publicUrl } from "./services/publicOrigin.js";
 import { validateEnvironmentConfig } from "./services/devMode.js";
@@ -49,7 +49,7 @@ import { RigoblockThink } from "./agent/RigoblockThink.js";
 import { ThinkMessengerStateAgent } from "@cloudflare/think/messengers";
 import { getAgentByName, routeAgentRequest } from "agents";
 
-export { PendingOperation, InferenceBudget, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
+export { PendingOperation, InferenceBudget, RigoblockThink, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -67,12 +67,32 @@ app.use("*", async (c, next) => {
   const configError = validateEnvironmentConfig(c.env);
   if (configError) {
     console.error(`[security] ${configError}`);
+    if (c.req.header("accept")?.includes("text/html")) {
+      return c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rigoblock Trader — configuration error</title></head>
+<body style="font-family:system-ui;max-width:760px;margin:4rem auto;padding:0 1rem;color:#eee;background:#111">
+<h1>Rigoblock Trader cannot start</h1>
+<p>The deployment is missing required configuration. Restore the listed settings and redeploy; the app will not run with incomplete credentials.</p>
+<pre style="white-space:pre-wrap;color:#ff9b9b">${configError}</pre></body></html>`, 503);
+    }
     return c.json({ error: "Invalid deployment configuration", detail: configError }, 503);
   }
   await next();
 });
 
-app.use("*", cors());
+app.use("*", cors({
+  allowHeaders: [
+    "Content-Type",
+    "PAYMENT-SIGNATURE",
+    "X-Operator-Address",
+    "X-Auth-Signature",
+    "X-Auth-Timestamp",
+    "X-Session-Token",
+    "X-Device-Id",
+  ],
+  exposeHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-Session-Token"],
+}));
 
 // RPC metrics: count HTTP RPC requests during this Worker invocation and
 // expose the count in the response header. Must be early so all RPC calls
@@ -135,11 +155,13 @@ app.all("/agents/*", async (c) => {
 
 app.all("/messengers/*", async (c) => {
   if (c.req.method === "POST") {
+    const action = await handleTelegramAction(c);
+    if (action) return action;
     const pairing = await handleTelegramPairing(c);
     if (pairing) return pairing;
   }
   if (!c.env.RIGOBLOCK_AGENT) return c.json({ error: "Think agent binding is not configured" }, 503);
-  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, "default");
+  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, TELEGRAM_AGENT_NAME);
   return agent.fetch(c.req.raw);
 });
 
@@ -730,7 +752,7 @@ export default {
     const telegramRefresh = env.TELEGRAM_BOT_TOKEN
       ? (async () => {
           const secret = await getWebhookSecret(env);
-          return ensureWebhookRegistered(env.TELEGRAM_BOT_TOKEN!, env.KV, secret);
+          return ensureWebhookRegistered(env.TELEGRAM_BOT_TOKEN!, env.TELEGRAM_WEBHOOK_URL!, secret);
         })().catch(err => console.warn("[cron] Telegram webhook refresh failed:", err))
       : Promise.resolve();
 

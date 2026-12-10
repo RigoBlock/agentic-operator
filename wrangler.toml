@@ -17,6 +17,11 @@ globs = ["**/gmxSdkRuntime.js"]
 
 [vars]
 PUBLIC_ORIGIN = "https://trader.rigoblock.com"
+TELEGRAM_WEBHOOK_URL = "https://trader.rigoblock.com/messengers/telegram/webhook"
+
+[observability.logs]
+enabled = true
+invocation_logs = true
 
 # Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
 # (default: @cf/deepseek-ai/deepseek-v4.1-flash-1017) through agents/models/ai-sdk.
@@ -50,6 +55,10 @@ name = "RIGOBLOCK_AGENT"
 class_name = "RigoblockAgent"
 
 [[durable_objects.bindings]]
+name = "RIGOBLOCK_THINK"
+class_name = "RigoblockThink"
+
+[[durable_objects.bindings]]
 name = "INFERENCE_BUDGET"
 class_name = "InferenceBudget"
 
@@ -58,6 +67,10 @@ type = "durable-object"
 storage = "sqlite"
 
 [exports.RigoblockAgent]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.RigoblockThink]
 type = "durable-object"
 storage = "sqlite"
 
@@ -71,9 +84,9 @@ storage = "sqlite"
 # ZEROX_API_KEY         — 0x Swap API key (https://dashboard.0x.org)
 # ALCHEMY_API_KEY       — Alchemy RPC key
 # ALCHEMY_GAS_POLICY_ID — (Optional) Alchemy Gas Manager policy ID for sponsored agent gas
-# TELEGRAM_BOT_TOKEN    — (Optional) Telegram Bot API token from @BotFather
-# TELEGRAM_BOT_USERNAME — (Optional) Bot username without @, used by Think Messengers
-# TELEGRAM_WEBHOOK_SECRET — (Recommended) Secret used to verify Telegram webhooks
+# TELEGRAM_BOT_TOKEN    — Telegram Bot API token from @BotFather
+# TELEGRAM_BOT_USERNAME — Bot username without @, used by Think Messengers
+# TELEGRAM_WEBHOOK_SECRET — Secret used to verify Telegram webhooks
 # CDP_API_KEY_ID        — Coinbase Developer Platform API key ID
 # CDP_API_KEY_SECRET    — Coinbase Developer Platform API key secret
 # CDP_WALLET_SECRET     — Coinbase Developer Platform wallet secret (agent wallet signing)
@@ -117,6 +130,7 @@ crons = ["*/5 * * * *"]
 # deliberately not configurable here.
 [previews.vars]
 PUBLIC_ORIGIN = "https://trader.staging.rigoblock.com"
+TELEGRAM_WEBHOOK_URL = "https://trader.staging.rigoblock.com/messengers/telegram/webhook"
 
 [previews.ai]
 binding = "AI"
@@ -132,6 +146,10 @@ class_name = "PendingOperation"
 [[previews.durable_objects.bindings]]
 name = "RIGOBLOCK_AGENT"
 class_name = "RigoblockAgent"
+
+[[previews.durable_objects.bindings]]
+name = "RIGOBLOCK_THINK"
+class_name = "RigoblockThink"
 
 [[previews.durable_objects.bindings]]
 name = "INFERENCE_BUDGET"

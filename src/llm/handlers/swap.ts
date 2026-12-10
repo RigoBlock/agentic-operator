@@ -15,8 +15,8 @@ import {
 } from "../../services/uniswapTrading.js";
 import { getZeroXQuote, getZeroXVaultQuote, formatZeroXQuoteForDisplay, type ZeroXQuote } from "../../services/zeroXTrading.js";
 import { getVaultTokenBalance, encodeVaultExecute, isVaultOnChain } from "../../services/vault.js";
-import { resolveTokenAddress, getWrappedNativeAddress, getNativeTokenSymbol } from "../../config.js";
-import { TokenResolutionError } from "../../services/tokenResolver.js";
+import { resolveTokenAddress, getWrappedNativeAddress, getNativeTokenSymbol, getTokenSymbol } from "../../config.js";
+import { TokenResolutionError, getRegisteredTokenSymbol } from "../../services/tokenResolver.js";
 import { encodeFunctionData, decodeFunctionData, parseUnits, formatUnits } from "viem";
 import { RIGOBLOCK_VAULT_ABI } from "../../abi/rigoblockVault.js";
 import {
@@ -206,18 +206,24 @@ async function assembleSwapTransaction(
   const outputAmount = formatRawAmount(assembly.buyAmount, assembly.decimalsOut);
   const inputAmount = formatRawAmount(assembly.sellAmount, assembly.decimalsIn);
   const isExactOutput = !!intent.amountOut;
+  const [registeredTokenIn, registeredTokenOut] = await Promise.all([
+    getRegisteredTokenSymbol(ctx.chainId, assembly.sellToken),
+    getRegisteredTokenSymbol(ctx.chainId, assembly.buyToken),
+  ]);
+  const tokenInLabel = getTokenSymbol(ctx.chainId, assembly.sellToken) ?? registeredTokenIn ?? intent.tokenIn;
+  const tokenOutLabel = getTokenSymbol(ctx.chainId, assembly.buyToken) ?? registeredTokenOut ?? intent.tokenOut;
 
   const sellNum = parseFloat(inputAmount);
   const buyNum = parseFloat(outputAmount);
   let priceLine = "";
   if (sellNum > 0 && buyNum > 0) {
-    priceLine = `Price: 1 ${intent.tokenIn} = ${(buyNum / sellNum).toFixed(6)} ${intent.tokenOut}`;
+    priceLine = `Price: 1 ${tokenInLabel} = ${(buyNum / sellNum).toFixed(6)} ${tokenOutLabel}`;
   }
 
   const sellDesc = intent.amountIn
-    ? `${intent.amountIn} ${intent.tokenIn}`
-    : `~${inputAmount} ${intent.tokenIn}`;
-  const buyDesc = `~${outputAmount} ${intent.tokenOut}`;
+    ? `${intent.amountIn} ${tokenInLabel}`
+    : `~${inputAmount} ${tokenInLabel}`;
+  const buyDesc = `~${outputAmount} ${tokenOutLabel}`;
   const descParts = [`[${assembly.dexLabel}] Sell ${sellDesc} for ${buyDesc}`];
   if (priceLine) descParts.push(priceLine);
 
@@ -229,22 +235,22 @@ async function assembleSwapTransaction(
     description: descParts.join(" | "),
     swapMeta: {
       sellAmount: inputAmount,
-      sellToken: intent.tokenIn,
+      sellToken: tokenInLabel,
       buyAmount: outputAmount,
-      buyToken: intent.tokenOut,
+      buyToken: tokenOutLabel,
       price: sellNum > 0 && buyNum > 0
-        ? `1 ${intent.tokenIn} = ${(buyNum / sellNum).toFixed(6)} ${intent.tokenOut}`
+        ? `1 ${tokenInLabel} = ${(buyNum / sellNum).toFixed(6)} ${tokenOutLabel}`
         : "",
       dex: assembly.dexLabel,
     },
   };
 
   const sellLine = isExactOutput
-    ? `Sell: ~${inputAmount} ${intent.tokenIn} (estimated)`
-    : `Sell: ${intent.amountIn} ${intent.tokenIn}`;
+    ? `Sell: ~${inputAmount} ${tokenInLabel} (estimated)`
+    : `Sell: ${intent.amountIn} ${tokenInLabel}`;
   const buyLine = isExactOutput
-    ? `Buy: ${intent.amountOut} ${intent.tokenOut}`
-    : `Buy: ~${outputAmount} ${intent.tokenOut}`;
+    ? `Buy: ${intent.amountOut} ${tokenOutLabel}`
+    : `Buy: ~${outputAmount} ${tokenOutLabel}`;
 
   const header = assembly.fallbackNote
     ? `✅ Swap ready (${assembly.dexLabel} — ${assembly.fallbackNote})`
