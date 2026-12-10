@@ -1,226 +1,167 @@
-    :root {
-      --bg: #0d1117; --surface: #161b22; --border: #30363d;
-      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
-      --accent-dim: #1f6feb; --success: #3fb950; --warn: #d29922; --error: #f85149;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { overflow: hidden; height: 100%; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
-      background: var(--bg); color: var(--text);
-      height: 100%; height: 100dvh; display: flex; flex-direction: column;
-      overflow: hidden; width: 100%; max-width: 100vw;
-    }
-
-    /* ── Header ─────────────────────────────────────────── */
-    header {
-      padding: 10px 24px; border-bottom: 1px solid var(--border);
-      display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
-    }
-    header h1 { font-size: 18px; font-weight: 600; white-space: nowrap; }
-    .header-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
-    .btn-sm {
-      font-size: 13px; padding: 7px 14px; border-radius: 6px;
-      border: 1px solid var(--border); background: var(--surface);
-      color: var(--text); cursor: pointer; font-weight: 500;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    .btn-sm:hover { border-color: var(--accent); }
-    .btn-sm.active { border-color: var(--success); color: var(--success); }
-    .btn-icon {
-      background: none; border: none; color: var(--muted); cursor: pointer;
-      padding: 6px; border-radius: 6px; display: flex; align-items: center;
-      transition: color 0.15s;
-    }
-    .btn-icon:hover { color: var(--text); }
-    .addr { font-family: 'SF Mono', 'Fira Code', monospace; font-size: 13px; color: var(--muted); }
-
-    /* ── Settings modal sections ─────────────────────── */
-    .settings-section {
-      padding: 16px 0; border-bottom: 1px solid var(--border);
-    }
-    .settings-section:last-child { border-bottom: none; }
-    .settings-section h4 {
-      font-size: 13px; color: var(--muted); text-transform: uppercase;
-      letter-spacing: 0.5px; margin-bottom: 12px;
-    }
-    .settings-row {
-      display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-    }
-    .settings-row label { font-size: 13px; color: var(--muted); white-space: nowrap; }
-    .settings-row input {
-      background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
-      color: var(--text); padding: 6px 10px; font-size: 13px; outline: none;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .settings-row input:focus { border-color: var(--accent); }
-    #vault-input { width: 100%; max-width: 100%; box-sizing: border-box; }
-    .chain-badge {
-      display: inline-flex; align-items: center; font-size: 12px;
-      padding: 4px 10px; border-radius: 5px;
-      background: rgba(88, 166, 255, 0.1); color: var(--accent);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      border: 1px solid rgba(88, 166, 255, 0.2);
-    }
-    .vault-info-badge {
-      font-size: 11px; padding: 3px 8px; border-radius: 4px;
-      background: rgba(63,185,80,0.1); color: var(--success);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .vault-info-badge:empty { display: none; }
-    .vault-info-badge.error { background: rgba(248,81,73,0.1); color: var(--error); }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .spinner {
-      display: inline-block; width: 16px; height: 16px;
-      border: 2px solid var(--border); border-top-color: var(--accent);
-      border-radius: 50%; animation: spin 0.8s linear infinite;
-    }
-    .saved-vaults-btn {
-      font-size: 14px; padding: 5px 10px; border-radius: 5px;
-      border: 1px solid var(--border); background: var(--bg);
-      color: var(--muted); cursor: pointer;
-    }
-    .saved-vaults-btn:hover { color: var(--text); border-color: var(--accent); }
-
-    /* ── Testnet toggle ──────────────────────────────────── */
-    .testnet-toggle {
-      display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted);
-      cursor: pointer; user-select: none;
-    }
-    .testnet-toggle input { display: none; }
-    .testnet-toggle .toggle-track {
-      width: 48px; height: 28px; background: var(--border); border-radius: 14px;
-      position: relative; transition: background 0.2s;
-    }
-    .testnet-toggle .toggle-track::after {
-      content: ''; width: 22px; height: 22px; background: var(--muted); border-radius: 50%;
-      position: absolute; top: 3px; left: 3px; transition: transform 0.2s, background 0.2s;
-    }
-    .testnet-toggle input:checked + .toggle-track {
-      background: var(--warn);
-    }
-    .testnet-toggle input:checked + .toggle-track::after {
-      transform: translateX(20px); background: #000;
-    }
-
-    /* ── Trading params grid ─────────────────────────────── */
-    .trading-params-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 14px;
-    }
-    @media (max-width: 520px) {
-      .trading-params-grid { grid-template-columns: 1fr; }
-    }
-    .trading-param label {
-      font-size: 13px;
-      color: var(--muted);
-      display: block;
-      margin-bottom: 6px;
-    }
-    .param-input-wrap {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-    }
-    .param-input-wrap input {
-      flex: 1;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      color: var(--text);
-      padding: 8px 10px;
-      font-size: 15px;
-      outline: none;
-      min-width: 0;
-    }
-    .param-input-wrap input:focus { border-color: var(--accent); }
-    .param-input-wrap span { color: var(--muted); font-size: 15px; }
-
-    /* ── Tooltip ─────────────────────────────────────────── */
-    .tooltip {
-      position: relative;
-      cursor: help;
-      color: var(--muted);
-      font-size: 13px;
-      margin-left: 2px;
-    }
-    .tooltip::after {
-      content: attr(data-tooltip);
-      position: absolute;
-      bottom: 130%;
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 12px;
-      color: var(--text);
-      white-space: normal;
-      max-width: 260px;
-      overflow-wrap: break-word;
-      display: block;
-      text-align: left;
-      z-index: 200;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.15s;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    }
-    .tooltip:hover::after {
-      opacity: 1;
-    }
-
-    /* ── Mobile responsiveness ───────────────────────────── */
-    @media (max-width: 640px) {
-      header { padding: 8px 12px; gap: 6px; }
-      header h1 { font-size: 13px; }
-      header svg { width: 20px; height: 20px; }
-      .header-actions { gap: 6px; }
-      .chain-badge { font-size: 11px; padding: 3px 8px; }
-      #chat { padding: 10px; gap: 10px; }
-      .msg { max-width: 100%; padding: 8px 10px; font-size: 13px; }
-      .msg .tool-result { font-size: 11px; padding: 6px 8px; }
-      .msg.assistant .msg-content table { font-size: 11px; }
-      .msg.assistant .msg-content th,
-      .msg.assistant .msg-content td { padding: 3px 6px; font-size: 11px; }
-      .suggestion-chip { font-size: 11px; padding: 5px 10px; }
-      #input-area { padding: 8px 10px; }
-      #input-area textarea { padding: 10px 48px 10px 12px; font-size: 16px; min-height: 44px; }
-      #send { width: 32px; height: 32px; bottom: 8px; right: 8px; }
-      #send svg { width: 18px; height: 18px; }
-      .modal-content { padding: 16px; border-radius: 10px; }
-      .modal-content h3 { font-size: 15px; margin-bottom: 12px; }
-      .tx-detail { padding: 8px; font-size: 12px; margin-bottom: 12px; }
-      .tx-detail .row { flex-direction: column; gap: 2px; }
-      .tx-detail .value { max-width: 100%; text-align: left; font-size: 11px; }
-      .tx-actions { flex-direction: column; gap: 8px; }
-      .tx-actions .btn-confirm, .tx-actions .btn-cancel { padding: 12px; font-size: 14px; }
-      .addr { font-size: 10px; }
-      .btn-sm { font-size: 11px; padding: 5px 8px; }
-      .vault-info-badge { font-size: 10px; }
-      .wallet-option { padding: 10px; gap: 10px; }
-      .wallet-option img { width: 28px; height: 28px; }
-      .wallet-option .wallet-name { font-size: 13px; }
-      .delegated-confirm .row { flex-direction: column; gap: 4px; }
-      .delegated-confirm .confirm-btn, .delegated-confirm .reject-btn { padding: 10px; font-size: 13px; }
-    }
-    @media (max-width: 400px) {
-      header h1 { font-size: 12px; letter-spacing: -0.3px; }
-      .header-actions { gap: 4px; }
-      .chain-badge { font-size: 10px; padding: 2px 6px; }
-      .msg { padding: 6px 8px; font-size: 12px; }
-      .suggestion-chip { font-size: 10px; padding: 4px 8px; }
-      #input-area textarea { font-size: 16px; padding: 8px 10px; }
-    }
-
-    /* ── Desktop: narrow centered chat ─────────────── */
-    @media (min-width: 1200px) {
-      body {
-        width: 55%; max-width: 800px; margin: 0 auto;
-        border-left: 1px solid var(--border); border-right: 1px solid var(--border);
-      }
-    }
-      header h1 { display: none; }
-    }
+:root {
+  --bg: var(--color-kumo-canvas);
+  --surface: var(--color-kumo-base);
+  --border: var(--color-kumo-line);
+  --text: var(--color-kumo-contrast);
+  --muted: #9aa4b2;
+  --accent: var(--color-kumo-brand);
+  --accent-dim: var(--color-kumo-brand-hover);
+  --success: var(--color-kumo-success);
+  --warn: var(--color-kumo-warning);
+  --error: var(--color-kumo-danger);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { height: 100%; overflow: hidden; }
+body {
+  height: 100%; height: 100dvh; display: flex; flex-direction: column;
+  overflow: hidden; background: var(--bg); color: var(--text);
+  font-family: var(--font-sans); font-size: 14px;
+}
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.app-header {
+  min-height: 68px; padding: 12px 24px; display: flex; align-items: center;
+  justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.brand-block { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.brand-mark, .empty-state-icon {
+  display: grid; place-items: center; background: var(--accent); color: white;
+  font-weight: 750; border-radius: 10px;
+}
+.brand-mark { width: 34px; height: 34px; font-size: 17px; }
+.brand-block h1 { font-size: 16px; line-height: 1.2; font-weight: 650; }
+.brand-block p { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.header-actions, .conversation-actions, .onboarding-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.btn-sm {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; padding: 7px 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 550; text-decoration: none;
+}
+.btn-sm:hover { background: var(--color-kumo-fill-hover); border-color: var(--accent); }
+.btn-sm.primary { background: var(--accent); border-color: var(--accent); color: white; }
+.btn-sm.primary:hover { background: var(--accent-dim); }
+.btn-icon {
+  width: 34px; height: 34px; display: inline-grid; place-items: center;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--muted);
+}
+.btn-icon:hover { background: var(--color-kumo-fill-hover); color: var(--text); }
+.btn-icon.danger:hover { color: var(--error); background: var(--color-kumo-danger-tint); }
+.addr { color: var(--muted); font: 12px var(--font-mono); }
+.chain-badge {
+  display: inline-flex; align-items: center; min-height: 26px; padding: 3px 8px;
+  border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
+  background: var(--color-kumo-fill); font-size: 11px; white-space: nowrap;
+}
+.workspace { display: flex; flex: 1; min-height: 0; }
+.conversation-sidebar {
+  width: 250px; flex: 0 0 250px; padding: 12px 8px; overflow-y: auto;
+  border-right: 1px solid var(--border); background: var(--surface);
+}
+.new-chat-button { width: 100%; margin-bottom: 12px; }
+.conversation-list { display: flex; flex-direction: column; gap: 3px; }
+.conversation-row {
+  display: flex; align-items: center; gap: 2px; min-width: 0;
+  border-radius: 7px; color: var(--muted);
+}
+.conversation-row:hover, .conversation-row.active { background: var(--color-kumo-fill-hover); color: var(--text); }
+.conversation-row.active { box-shadow: inset 2px 0 var(--accent); }
+.conversation-title {
+  flex: 1; min-width: 0; padding: 8px 4px 8px 9px; overflow: hidden;
+  border: 0; background: transparent; color: inherit; text-align: left;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.conversation-row > div:last-child { flex-shrink: 0; }
+.conversation-empty, .conversation-error { padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.conversation-error { color: var(--error); }
+.app-shell {
+  width: 100%; max-width: 1120px; margin: 0 auto; flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+}
+.empty-state {
+  margin: auto; max-width: 420px; padding: 40px 24px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+.empty-state-icon { width: 48px; height: 48px; font-size: 22px; margin-bottom: 4px; }
+.empty-state h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+.empty-state p { color: var(--muted); line-height: 1.65; }
+.empty-state .onboarding-actions { justify-content: center; margin-top: 4px; }
+.settings-section { padding: 18px 0; border-bottom: 1px solid var(--border); }
+.settings-section:last-child { border-bottom: 0; }
+.settings-section h4 {
+  margin-bottom: 12px; color: var(--muted); font-size: 11px;
+  font-weight: 650; letter-spacing: .07em; text-transform: uppercase;
+}
+.settings-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.settings-header-actions { display: flex; align-items: center; gap: 12px; }
+.settings-row { display: flex; align-items: center; gap: 10px; }
+.settings-row input, #vault-input {
+  width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); outline: none;
+}
+.settings-row input:focus, #vault-input:focus { border-color: var(--accent); }
+.saved-vaults-btn {
+  padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--muted); font-size: 12px;
+}
+.testnet-toggle { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+.testnet-toggle input { width: 15px; height: 15px; }
+.testnet-toggle .toggle-track { display: none; }
+.trading-params-grid { display: grid; grid-template-columns: repeat(4, minmax(90px, 1fr)); gap: 12px; }
+.inference-limit-field { margin-top: 20px; }
+.inference-limit-field input { max-width: 120px; }
+#nav-shield-disable {
+  display: inline-grid !important; place-items: center !important;
+  min-width: 28px !important; min-height: 28px !important; padding: 3px 7px !important;
+  border: 1px solid var(--border) !important; border-radius: 6px !important;
+  color: var(--error) !important;
+}
+#ai-settings-root > div { display: flex; flex-direction: column; gap: 12px; }
+#settings-error { margin: 8px 0 0; color: var(--error); font-size: 12px; line-height: 1.5; }
+.trading-param { min-width: 0; }
+.trading-param label {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  min-height: 20px; margin-bottom: 5px; color: var(--muted); font-size: 11px; white-space: nowrap;
+}
+.param-input-wrap { display: flex; align-items: center; gap: 5px; }
+.param-input-wrap input {
+  width: 64px; min-width: 0; padding: 7px 8px; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--bg); color: var(--text); outline: none;
+}
+.param-input-wrap input:focus { border-color: var(--accent); }
+.param-input-wrap span { color: var(--muted); font-size: 12px; }
+.tooltip { cursor: help; color: var(--muted); }
+.tooltip::after {
+  content: attr(data-tooltip); position: absolute; bottom: 130%; left: 50%;
+  transform: translateX(-50%); width: 220px; padding: 9px 11px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  color: var(--text); font-size: 11px; line-height: 1.5; white-space: normal;
+  opacity: 0; pointer-events: none; z-index: 200;
+}
+.tooltip:hover::after { opacity: 1; }
+.spinner {
+  display: inline-block; width: 15px; height: 15px; border: 2px solid var(--border);
+  border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 800px) {
+  .app-header { padding: 10px 14px; }
+  .brand-block p, #agent-status, .addr { display: none; }
+  .conversation-sidebar { width: 210px; flex-basis: 210px; }
+  .trading-params-grid { grid-template-columns: repeat(2, minmax(90px, 1fr)); }
+}
+@media (max-width: 520px) {
+  .brand-block h1 { font-size: 14px; }
+  .brand-mark { width: 30px; height: 30px; }
+  .header-actions { gap: 4px; }
+  .chain-badge { display: none; }
+  .btn-sm { padding: 6px 9px; font-size: 12px; }
+  .conversation-sidebar { width: 152px; flex-basis: 152px; padding: 8px 5px; }
+  .conversation-title { font-size: 12px; }
+  .empty-state { padding: 24px 18px; }
+}

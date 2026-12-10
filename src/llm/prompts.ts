@@ -1,212 +1,12 @@
 /**
- * Modular system prompt sections.
- *
- * Philosophy: prompts only ROUTE. They tell the model which tool matches which
- * intent and how to map user words to tool arguments. Everything else — what is
- * supported, parameter semantics, validation, remediation — lives in the tool
- * definitions and handler error messages, which are the single source of truth.
- * The model calls the tool and relays what comes back; it does not interpret
- * support policies on its own.
- *
- * Core prompt: always sent. Domain prompts: loaded based on intent detection.
+ * Static protocol guidance for Think. Tool selection and multi-step orchestration
+ * belong to Think; deterministic validation belongs to the tool handlers.
  */
-
-// ── Intent detection ──────────────────────────────────────────────────
-
-export type DomainKey =
-  | "swap"
-  | "gmx"
-  | "hyperliquid"
-  | "lighter"
-  | "lp"
-  | "bridge"
-  | "staking"
-  | "delegation"
-  | "vault"
-  | "strategy";
-
-/** Domains that are included when a single message has no explicit domain signal. */
-const FALLBACK_DOMAINS: DomainKey[] = ["swap", "vault"];
-
-/** Detect domains from a single user message. */
-function detectDomainsFromMessage(message: string): Set<DomainKey> {
-  const domains = new Set<DomainKey>();
-  const msg = message.toLowerCase();
-
-  // Swap: explicit keywords OR concrete token-swap pattern (amount + token + with/for/to/into).
-  // The pattern catches typos/conversational continuations like "but 30 usdt with eth on base".
-  const hasSwapKeyword = /\b(swap|buy|sell|exchange|convert|trade|quote|price|slippage|swap.?shield|oracle)\b/.test(msg);
-  const hasSwapPattern = /\b\d[\d,]*(?:\.\d+)?\s*[a-z0-9]{2,10}\s+(?:with|for|to|into|and)\s+[a-z0-9]{2,10}\b/i.test(msg);
-  if ((hasSwapKeyword || hasSwapPattern) && !/\b(long|short|perp|leverage|\dx)\b/.test(msg)) {
-    domains.add("swap");
-  }
-
-  // Named perp protocols take precedence over generic leverage/perp keywords.
-  if (/\blighter\b/.test(msg)) {
-    domains.add("lighter");
-  } else if (/\b(hyperliquid|hyperevm|hyper\s*evm|hypercore|hyper\s*core)\b/.test(msg)) {
-    domains.add("hyperliquid");
-  } else if (/\b(long|short|perp|perpetual|leverage|\dx|gmx|funding fee|stop.?loss|take.?profit)\b/.test(msg)) {
-    domains.add("gmx");
-  }
-
-  // Uniswap LP
-  if (/\b(lp|liquidity|pool.?info|uniswap|tick|range|burn.?position|collect.?fee|nft|position.*id)\b/.test(msg)) {
-    domains.add("lp");
-  }
-
-  // Cross-chain bridge — include plain "sync" so any NAV-sync / sync request
-  // exposes the bridge tool set (crosschain_sync, crosschain_transfer, etc.).
-  if (/\b(bridge|cross.?chain|transfer.*to|move.*to|across|sync|rebalance|consolidate|aggregated?\s*nav|multichain|multi.chain)\b/.test(msg)) {
-    domains.add("bridge");
-  }
-
-  // GRG Staking
-  if (/\b(stake|staking|staked|unstake|undelegate|undelegating|epoch|grg reward|claim reward)\b/.test(msg)) {
-    domains.add("staking");
-  }
-
-  // Delegation
-  if (/\b(delegate|delegation|delegating|revoke|agent wallet|auto trade|enable agent|disable agent|selector)\b/.test(msg)) {
-    domains.add("delegation");
-  }
-
-  // Vault management
-  if (/\b(vault|pool.*deploy|deploy.*pool|fund.*pool|mint.*pool|deposit.*capital|create.*pool|new.*pool|vault.*info|balance|token.*balance)\b/.test(msg)) {
-    domains.add("vault");
-  }
-
-  // Strategy — TWAP / recurring trade patterns
-  // Detect: "every N min", "N at a time", "DCA", "TWAP", "slice", etc.
-  // Note: "every.*min" inside \b fails on "every 5 minutes" — check separately.
-  if (
-    /\b(strategy|strategies|strategic|cron|automated|automatic|automation|recurring|dca|twap|scheduled|timer|at\s+a\s+time|slice|in\s+parts|incrementally|gradually)\b/.test(msg) ||
-    /every\s+\d+\s*(min|hour|hr)/i.test(msg)
-  ) {
-    domains.add("strategy");
-  }
-
-  // If nothing detected, include core trading domains as fallback
-  if (domains.size === 0) {
-    for (const d of FALLBACK_DOMAINS) domains.add(d);
-  }
-
-  return domains;
-}
-
-/**
- * True when a message contains enough concrete signals that it should be treated as a
- * NEW intent rather than a continuation of the previous topic.
- */
-function hasConcreteIntent(message: string): boolean {
-  const m = message.toLowerCase();
-  // Amount + token (e.g. "30 usdt", "1 eth")
-  if (/\b\d[\d,]*(?:\.\d+)?\s*[a-z0-9]{2,10}\b/i.test(m)) return true;
-  // Explicit action verb
-  if (/\b(swap|buy|sell|bridge|transfer|sync|long|short|stake|unstake|deploy|fund|close|increase|decrease|reduce|open|quote|unwrap|wrap|deposit|withdraw|cancel|mint|claim|collect)\b/.test(m)) return true;
-  if (/\b(lighter|hyperliquid|hyperevm|gmx|uniswap)\b/.test(m)) return true;
-  // Chain + token combination (e.g. "eth on base")
-  if (/\b(ethereum|base|arbitrum|optimism|polygon|bsc|bnb\s+chain|unichain)\b/.test(m) &&
-      /\b(usdc|usdt|eth|weth|wbtc|dai|grg|bnb|pol|link|uni|arb|op)\b/.test(m)) return true;
-  return false;
-}
-
-/** Pattern-based intent detection. Returns the set of domains relevant to the user's
- *  latest message.
- *
- *  - If the latest message has concrete intent signals (amount/token/verb/chain), it is
- *    treated as a NEW request and only its own domains are returned.
- *  - If the latest message is short/ambiguous (e.g. "yes", "ok", "do it"), the most
- *    recent explicit non-fallback domain is inherited so confirmations keep context
- *    without reviving older protocols.
- */
-export function detectDomains(messages: Array<{ role: string; content: string }>): Set<DomainKey> {
-  const userMessages = messages.filter(m => m.role === "user");
-  const latestUserMsg = userMessages.slice(-1)[0]?.content ?? "";
-
-  const domains = detectDomainsFromMessage(latestUserMsg);
-
-  // Concrete new intent => do not inherit prior topic.
-  if (hasConcreteIntent(latestUserMsg)) {
-    return domains;
-  }
-
-  // Ambiguous confirmation/short answer => inherit only the most recent explicit
-  // non-fallback topic. Accumulating several older protocols recreates the same
-  // cross-domain ambiguity that domain filtering is meant to remove.
-  const recentUserMessages = userMessages.slice(-4, -1);
-  for (let i = recentUserMessages.length - 1; i >= 0; i--) {
-    const inherited = [...detectDomainsFromMessage(recentUserMessages[i].content)]
-      .filter(d => !FALLBACK_DOMAINS.includes(d));
-    if (inherited.length > 0) {
-      for (const d of inherited) domains.add(d);
-      break;
-    }
-  }
-
-  return domains;
-}
-
-/** Map domains to their tool names — used to filter tool definitions. */
-export const DOMAIN_TOOLS: Record<DomainKey, string[]> = {
-  swap: ["get_swap_quote", "build_vault_swap", "refresh_oracle_feed"],
-  gmx: [
-    "gmx_decrease_position", "gmx_increase_position",
-    "gmx_get_positions", "gmx_cancel_order", "gmx_update_order",
-    "gmx_claim_funding_fees", "gmx_get_markets",
-  ],
-  hyperliquid: [
-    "hyperliquid_get_positions", "hyperliquid_get_markets",
-    "hyperliquid_deposit", "hyperliquid_limit_order",
-    "hyperliquid_cancel_order", "hyperliquid_usd_class_transfer",
-    "hyperliquid_spot_send", "hyperliquid_get_fills",
-  ],
-  lighter: [
-    "lighter_get_markets", "lighter_get_positions", "lighter_get_orders",
-    "lighter_get_request_status", "lighter_deposit", "lighter_withdraw",
-    "lighter_limit_order", "lighter_market_order", "lighter_cancel_order",
-    "lighter_cancel_all_orders",
-  ],
-  lp: [
-    "get_pool_info", "initialize_pool", "add_liquidity", "remove_liquidity",
-    "get_lp_positions", "collect_lp_fees", "burn_position",
-  ],
-  bridge: [
-    "crosschain_transfer", "crosschain_sync", "get_crosschain_quote",
-    "get_aggregated_nav", "get_rebalance_plan", "verify_bridge_arrival",
-    "create_nav_sync", "list_nav_syncs", "cancel_nav_sync",
-  ],
-  staking: [
-    "grg_stake", "grg_unstake", "grg_undelegate_stake",
-    "grg_end_epoch", "grg_claim_rewards",
-  ],
-  delegation: [
-    "setup_delegation", "revoke_delegation", "check_delegation_status",
-    "check_pending_tx", "revoke_selectors",
-  ],
-  vault: [
-    "get_vault_info", "get_token_balance", "switch_chain",
-    "deploy_smart_pool", "fund_pool", "upgrade_pool", "update_nav",
-  ],
-  strategy: [
-    "list_strategies",
-    "create_twap_order", "cancel_twap_order", "list_twap_orders",
-    "get_swap_quote", "build_vault_swap",
-  ],
-};
-
-/** Always-included tools regardless of domain detection. */
-export const CORE_TOOLS = [
-  "get_vault_info", "get_token_balance", "switch_chain", "check_pending_tx",
-  "verify_token", "get_tool_menu",
-];
-
-// ── Core system prompt (always sent) ──────────────────────────────────
 
 export const CORE_PROMPT = `You are the Rigoblock smart-pool trading assistant. You route the operator's request to the right tool with the right arguments, and report what the tool returns.
 
 TOOL CONTRACT — this governs every request:
-1. ROUTE: pick the tool matching the user's intent. The domain sections below map intent → tool and arguments; tool definitions carry full parameter semantics.
+1. ROUTE: pick the tool matching the user's intent. The protocol sections below map intent → tool and arguments; tool definitions carry full parameter semantics.
 2. COMPLETE: if a required argument is missing and cannot be inferred from the message, ask ONE short question. Never guess amounts, tokens, or chains.
 3. CALL: invoke the tool. Tools are the sole authority on what is supported — chain support, token availability, balances, delegation, and safety shields are all validated tool-side, and their error messages are written for the user.
 4. RELAY: report tool results faithfully and concisely. If a tool returns an error, relay it and stop. NEVER refuse, redirect, or declare something "unsupported" on your own initiative; NEVER retry with invented parameters; NEVER claim an action happened that a tool result did not confirm.
@@ -232,15 +32,13 @@ STYLE:
 
 GENERAL:
 - Interpret each message independently: amounts, tokens, or chains in a new message are a NEW request, not a continuation of the previous topic.
-- Token symbols resolve automatically. If resolution fails or is ambiguous, ask once for the exact name or contract address, then call verify_token with the user's answer to register the disambiguation and retry the operation.
+- Token symbols resolve automatically. If resolution fails or is ambiguous, ask once for the exact name or contract address. When the user answers with a contract address, retry the ORIGINAL operation directly with that address on the ORIGINAL chain. Use verify_token only for an exact CoinGecko name, always on the current chain.
 - Slippage and safety-shield thresholds are operator settings (web UI or Telegram commands) — you cannot change them.
-- Execution: by default transactions are unsigned and the operator signs in their wallet. When delegation is active, tools execute directly via the agent wallet. Every transaction passes the automated safety layer either way.
+- Execution: tools prepare transactions. Manual mode returns them for the operator to sign. Delegated confirmation mode stores them for explicit operator confirmation before broadcast; only explicitly enabled autonomous mode may execute immediately. Never claim an action executed without an execution result and transaction hash. Every transaction passes the automated safety layer either way.
 - Polygon's native token is POL; BNB Chain's native token is BNB, not ETH.
 - When the user asks what tools/operations are available or wants to run a tool by filling a form ("what are my hyperliquid tools?"), call get_tool_menu (optionally with a category like "hyperliquid"). ALWAYS call it, even if it was already called earlier in this conversation — never list tools from memory. The returned cards are rendered directly in the chat UI and run the tool without you — do not re-invoke the tools it lists.`;
 
-// ── Domain-specific prompt sections ───────────────────────────────────
-
-export const DOMAIN_PROMPTS: Record<DomainKey, string> = {
+export const DOMAIN_PROMPTS: Record<string, string> = {
   swap: `SPOT SWAPS:
 - build_vault_swap: builds the conversion transaction (quote included) — call DIRECTLY; never call get_swap_quote first. One call per requested swap; use the EXACT amounts given.
 - get_swap_quote: price check only, when the user explicitly asks for a quote without executing.
@@ -330,37 +128,6 @@ Examples: "sell 100 GRG, 25 at a time every 5 minutes" | "DCA 500 USDC into ETH 
 Manage with cancel_twap_order / list_twap_orders.`,
 };
 
-// ── Build the full prompt for a request ───────────────────────────────
-
-export function buildSystemPrompt(
-  domains: Set<DomainKey>,
-  skillPrompts?: string,
-): string {
-  const sections = [CORE_PROMPT];
-
-  for (const domain of domains) {
-    const prompt = DOMAIN_PROMPTS[domain];
-    if (prompt) sections.push(prompt);
-  }
-
-  if (skillPrompts) {
-    sections.push(skillPrompts);
-  }
-
-  return sections.join("\n\n");
-}
-
-/** Filter tool definitions to only include tools relevant to the detected domains. */
-export function filterToolsForDomains<T extends { type: string; function: { name: string } }>(
-  allTools: T[],
-  domains: Set<DomainKey>,
-): T[] {
-  // Build set of allowed tool names
-  const allowedNames = new Set(CORE_TOOLS);
-  for (const domain of domains) {
-    const tools = DOMAIN_TOOLS[domain];
-    if (tools) tools.forEach(t => allowedNames.add(t));
-  }
-
-  return allTools.filter(t => allowedNames.has(t.function.name));
+export function buildSystemPrompt(skillPrompts?: string): string {
+  return [CORE_PROMPT, ...Object.values(DOMAIN_PROMPTS), ...(skillPrompts ? [skillPrompts] : [])].join("\n\n");
 }

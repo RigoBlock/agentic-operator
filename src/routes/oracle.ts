@@ -17,7 +17,7 @@
  * - EOA path (default, no vaultAddress): operator signs with personal wallet; targets Universal Router directly.
  * - Vault path (vaultAddress provided): routes through the vault adapter (value=0, supports delegation).
  *
- * Auth: x402 payment OR authenticated browser session.
+ * Auth: x402 payment is required. Operator authentication does not grant free access.
  */
 
 import { Hono } from "hono";
@@ -30,9 +30,8 @@ import { deriveDirection } from "../llm/handlers/oracle.js";
 export const oracle = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 oracle.post("/refresh", async (c) => {
-  // Auth gate — requires x402 payment OR operator signature verification.
-  if (!c.get("x402Paid") && !c.get("operatorAuthVerified")) {
-    return c.json({ error: "Authentication required. Use x402 payment or provide X-Operator-Address, X-Auth-Signature, and X-Auth-Timestamp headers." }, 401);
+  if (!c.get("x402Paid")) {
+    return c.json({ error: "Payment required" }, 402);
   }
 
   let body: Record<string, unknown>;

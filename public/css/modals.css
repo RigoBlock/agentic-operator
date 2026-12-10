@@ -71,3 +71,19 @@
       content: ''; flex: 1; height: 1px; background: var(--border);
     }
 
+
+/* Kumo-aligned compact dialogs */
+.modal-content { font-size: 14px; }
+.modal-content input, .modal-content select {
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); outline: none;
+}
+.modal-content input:focus, .modal-content select:focus { border-color: var(--accent); }
+.delegation-step h4 { font-size: 15px; }
+.delegation-step p { font-size: 13px; line-height: 1.55; }
+.delegation-step .step-num { width: 24px; height: 24px; font-size: 13px; }
+.delegation-info { font-size: 12px; }
+.copyable-addr { font-size: 12px; }
+.deploy-field { margin-bottom: 14px; }
+.deploy-field label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+.deploy-field input, .deploy-field select { width: 100%; padding: 9px 10px; }

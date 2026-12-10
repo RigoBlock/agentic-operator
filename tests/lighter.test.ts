@@ -48,7 +48,6 @@ import { resolveLighterMarketId } from "../src/llm/handlers/lighter.js";
 import { TOOL_DEFINITIONS } from "../src/llm/tools.js";
 import { TOOL_HANDLER_REGISTRY } from "../src/llm/handlers/index.js";
 import { handle_get_tool_menu } from "../src/llm/handlers/menu.js";
-import { tryFastPathLighter } from "../src/llm/client.js";
 import { RIGOBLOCK_VAULT_ABI, ALLOWED_VAULT_SELECTORS } from "../src/abi/rigoblockVault.js";
 import type { Env } from "../src/types.js";
 
@@ -636,65 +635,6 @@ describe("tool registration and catalog", () => {
     expect(names).toContain("lighter_limit_order");
     expect(names).toContain("lighter_withdraw");
     expect(result.message).not.toMatch(/has no Lighter Core account yet/);
-  });
-
-  it("fast paths route unambiguous lighter phrases without the LLM", () => {
-    expect(tryFastPathLighter("what are my lighter positions")).toEqual({
-      name: "lighter_get_positions", args: {},
-    });
-    expect(tryFastPathLighter("show my lighter open orders")).toEqual({
-      name: "lighter_get_orders", args: {},
-    });
-    expect(tryFastPathLighter("lighter orders")).toEqual({ name: "lighter_get_orders", args: {} });
-    expect(tryFastPathLighter("lighter markets")).toEqual({ name: "lighter_get_markets", args: {} });
-    expect(tryFastPathLighter("deposit 500 usdc to lighter")).toEqual({
-      name: "lighter_deposit", args: { amount: "500" },
-    });
-    expect(tryFastPathLighter("lighter withdraw 250")).toEqual({
-      name: "lighter_withdraw", args: { amount: "250" },
-    });
-    expect(tryFastPathLighter("lighter status of 123")).toEqual({
-      name: "lighter_get_request_status", args: { reqId: "123" },
-    });
-    // Generic perp phrases and other protocols stay off the Lighter path.
-    expect(tryFastPathLighter("close my BTC long")).toBeNull();
-    expect(tryFastPathLighter("what are my hyperliquid tools?")).toBeNull();
-  });
-
-  it("fast paths route unambiguous fund_pool (mint) phrases without the LLM", async () => {
-    const { tryFastPathFundPool } = await import("../src/llm/client.js");
-    expect(tryFastPathFundPool("mint 35 USDC worth of earnest smart pool")).toEqual({
-      name: "fund_pool", args: { amount: "35" },
-    });
-    expect(tryFastPathFundPool("mint 0.1 ETH")).toEqual({ name: "fund_pool", args: { amount: "0.1" } });
-    expect(tryFastPathFundPool("fund the pool with 500 USDC")).toEqual({
-      name: "fund_pool", args: { amount: "500" },
-    });
-    expect(tryFastPathFundPool("fund 500 usdc into the pool")).toEqual({
-      name: "fund_pool", args: { amount: "500" },
-    });
-    // Amount-less fund intents surface the clickable pool tool cards instead
-    // of routing through the model.
-    expect(tryFastPathFundPool("fund my pool")).toEqual({
-      name: "get_tool_menu", args: { category: "pool" },
-    });
-    expect(tryFastPathFundPool("mint pool tokens")).toEqual({
-      name: "get_tool_menu", args: { category: "pool" },
-    });
-    expect(tryFastPathFundPool("how do I fund the pool?")).toEqual({
-      name: "get_tool_menu", args: { category: "pool" },
-    });
-    // Ambiguous or multi-step phrasing keeps flowing to the LLM.
-    expect(tryFastPathFundPool("mint 35 USDC and then deposit to lighter")).toBeNull();
-    expect(tryFastPathFundPool("can you mint some pool tokens?")).toBeNull();
-    expect(tryFastPathFundPool("what is my balance?")).toBeNull();
-  });
-
-  it("routes pool tool-menu phrases to the pool category", async () => {
-    const { tryFastPathToolMenu } = await import("../src/llm/client.js");
-    expect(tryFastPathToolMenu("what are my pool tools?")).toEqual({
-      name: "get_tool_menu", args: { category: "pool" },
-    });
   });
 });
 

@@ -16,12 +16,13 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { Env, AppVariables } from "./types.js";
 import { chat } from "./routes/chat.js";
+import { conversations } from "./routes/conversations.js";
 import { quote } from "./routes/quote.js";
 import { quoteUniswap } from "./routes/quoteUniswap.js";
 import { quote0x } from "./routes/quote0x.js";
 import { delegation } from "./routes/delegation.js";
 import { gasPolicy } from "./routes/gasPolicy.js";
-import { telegram } from "./routes/telegram.js";
+import { telegram, handleTelegramAction, handleTelegramPairing } from "./routes/telegram.js";
 import { settings } from "./routes/settings.js";
 import { billing } from "./routes/billing.js";
 import { tools as toolsRoute } from "./routes/tools.js";
@@ -36,15 +37,19 @@ import { createOperatorAuthMiddleware } from "./middleware/operatorAuth.js";
 
 import { runAllSkills } from "./skills/index.js";
 import { getTwapEvents } from "./skills/twap.js";
-import { processChat } from "./llm/client.js";
 import { DEFAULT_TOOL_X402_PRICE } from "./llm/tools.js";
-import { ensureWebhookRegistered, getWebhookSecret } from "./services/telegram.js";
+import { ensureWebhookRegistered, getWebhookSecret, TELEGRAM_AGENT_NAME } from "./services/telegram.js";
 import { withEnv } from "./services/envContext.js";
+import { DEFAULT_PUBLIC_ORIGIN, getPublicOrigin, publicUrl } from "./services/publicOrigin.js";
 import { validateEnvironmentConfig } from "./services/devMode.js";
 import type { Address } from "viem";
 import { PendingOperation } from "./services/pendingOperation.js";
+import { InferenceBudget } from "./services/inferenceBudget.js";
+import { RigoblockThink } from "./agent/RigoblockThink.js";
+import { ThinkMessengerStateAgent } from "@cloudflare/think/messengers";
+import { getAgentByName, routeAgentRequest } from "agents";
 
-export { PendingOperation };
+export { PendingOperation, InferenceBudget, RigoblockThink, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -58,7 +63,36 @@ app.onError((err, c) => {
 });
 
 // ── Middleware ─────────────────────────────────────────────────────────
-app.use("*", cors());
+app.use("*", async (c, next) => {
+  const configError = validateEnvironmentConfig(c.env);
+  if (configError) {
+    console.error(`[security] ${configError}`);
+    if (c.req.header("accept")?.includes("text/html")) {
+      return c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rigoblock Trader — configuration error</title></head>
+<body style="font-family:system-ui;max-width:760px;margin:4rem auto;padding:0 1rem;color:#eee;background:#111">
+<h1>Rigoblock Trader cannot start</h1>
+<p>The deployment is missing required configuration. Restore the listed settings and redeploy; the app will not run with incomplete credentials.</p>
+<pre style="white-space:pre-wrap;color:#ff9b9b">${configError}</pre></body></html>`, 503);
+    }
+    return c.json({ error: "Invalid deployment configuration", detail: configError }, 503);
+  }
+  await next();
+});
+
+app.use("*", cors({
+  allowHeaders: [
+    "Content-Type",
+    "PAYMENT-SIGNATURE",
+    "X-Operator-Address",
+    "X-Auth-Signature",
+    "X-Auth-Timestamp",
+    "X-Session-Token",
+    "X-Device-Id",
+  ],
+  exposeHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-Session-Token"],
+}));
 
 // RPC metrics: count HTTP RPC requests during this Worker invocation and
 // expose the count in the response header. Must be early so all RPC calls
@@ -82,18 +116,6 @@ app.use("*", async (c, next) => {
   );
 });
 
-// Fail-closed deployment validation: a dev escape-hatch variable set without
-// APP_ENV=development poisons every response with a 500 so the misconfiguration
-// is fixed immediately rather than left dormant in production secrets.
-app.use("*", async (c, next) => {
-  const configError = validateEnvironmentConfig(c.env);
-  if (configError) {
-    console.error(`[security] ${configError}`);
-    return c.json({ error: "Invalid deployment configuration", detail: configError }, 500);
-  }
-  await next();
-});
-
 // Initialise token resolver KV on every request. Auth verification is
 // idempotent (see auth.ts): the x402 middleware and the route handler both
 // verify the same credentials within one request, with no consumption side
@@ -105,13 +127,46 @@ app.use("*", async (c, next) => {
 
 // x402 payment gate — charges EVERY caller for /api/chat, /api/quotes, /api/tools.
 // No exemptions: the UI pays through the x402 client like any external agent.
-// Telegram's in-worker calls use the same resource server via telegramBilling.
+// Think's internal browser/Telegram billing uses that same resource server.
 app.use("*", createOperatorAuthMiddleware());
 app.use("*", createX402Middleware());
 
 // ── API Routes ────────────────────────────────────────────────────────
 
+app.post("/session", (c) => {
+  const auth = c.get("operatorAuth");
+  return auth ? c.json({ ok: true }) : c.json({ error: "Authentication required" }, 401);
+});
+
+app.all("/agents/*", async (c) => {
+  const auth = c.get("operatorAuth");
+  if (!auth) return c.json({ error: "Authentication required" }, 401);
+  const name = decodeURIComponent(new URL(c.req.url).pathname.split("/")[3] || "");
+  if (!name.startsWith("chat:")) return c.json({ error: "Conversation access denied" }, 403);
+  const records = await c.env.KV.get<Array<{ id: string }>>(`conv-index:${auth.address.toLowerCase()}`, "json") || [];
+  if (!records.some((record) => record.id === name.slice(5))) {
+    return c.json({ error: "Conversation access denied" }, 403);
+  }
+  if (!c.env.RIGOBLOCK_AGENT) return c.json({ error: "Think agent binding is not configured" }, 503);
+  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, name);
+  await agent.setOperator(auth.address);
+  return (await routeAgentRequest(c.req.raw, c.env)) ?? c.notFound();
+});
+
+app.all("/messengers/*", async (c) => {
+  if (c.req.method === "POST") {
+    const action = await handleTelegramAction(c);
+    if (action) return action;
+    const pairing = await handleTelegramPairing(c);
+    if (pairing) return pairing;
+  }
+  if (!c.env.RIGOBLOCK_AGENT) return c.json({ error: "Think agent binding is not configured" }, 503);
+  const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, TELEGRAM_AGENT_NAME);
+  return agent.fetch(c.req.raw);
+});
+
 app.route("/api/chat", chat);
+app.route("/api/conversations", conversations);
 app.route("/api/quote", quote);
 app.route("/api/quote/uniswap", quoteUniswap);
 app.route("/api/quote/0x", quote0x);
@@ -137,7 +192,11 @@ app.get("/api/vault", async (c) => {
     try {
       const info = await getVaultInfo(preferredChain, address as Address);
       return c.json({ ...info, chainId: preferredChain });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("not configured")) {
+        return c.json({ error: "Vault lookup unavailable", detail: sanitizeError(message) }, 503);
+      }
       // Not found on this chain — try all others in parallel
     }
 
@@ -154,6 +213,12 @@ app.get("/api/vault", async (c) => {
     const found = results.find((r) => r.status === "fulfilled");
     if (found && found.status === "fulfilled") {
       return c.json(found.value);
+    }
+    const configurationFailure = results.find((result) =>
+      result.status === "rejected" && String(result.reason).includes("not configured")
+    );
+    if (configurationFailure) {
+      return c.json({ error: "Vault lookup unavailable", detail: "RPC configuration is incomplete" }, 503);
     }
 
     return c.json({ error: "Not a valid Rigoblock vault on any supported chain" }, 404);
@@ -262,7 +327,7 @@ app.get("/api", (c) => {
       JSON.stringify({
         x402Version: 2,
         error: "Payment required to access this API",
-        resource: { url: "https://trader.rigoblock.com/api", description: "Rigoblock Agentic Operator API", mimeType: "application/json" },
+        resource: { url: publicUrl("/api"), description: "Rigoblock Agentic Operator API", mimeType: "application/json" },
         accepts: [
           { scheme: "exact", network: "eip155:8453", amount: "2000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0xA0F9C380ad1E1be09046319fd907335B2B452B37", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } },
           { scheme: "upto", network: "eip155:8453", maxAmount: "100000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0xA0F9C380ad1E1be09046319fd907335B2B452B37", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } },
@@ -277,8 +342,8 @@ app.get("/api", (c) => {
       description:
         "Rigoblock Agentic Operator — AI-powered DeFi trading for smart vaults. " +
         "Pay per request in USDC on Base. See /.well-known/x402.json for endpoint list.",
-      discoveryUrl: "https://trader.rigoblock.com/.well-known/x402.json",
-      openApiUrl: "https://trader.rigoblock.com/openapi.json",
+      discoveryUrl: publicUrl("/.well-known/x402.json"),
+      openApiUrl: publicUrl("/openapi.json"),
       endpoints: Object.fromEntries(
         x402EndpointMetadata().map((endpoint) => [
           `${endpoint.method.toUpperCase()} ${endpoint.path}`,
@@ -337,12 +402,12 @@ app.get("/llms.txt", (c) => {
     "",
     "## Discovery",
     "",
-    "- OpenAPI: https://trader.rigoblock.com/openapi.json",
+    `- OpenAPI: ${publicUrl("/openapi.json")}`,
     "- Agent integration guide: https://github.com/rigoblock/agentic-operator/blob/main/AGENTS.md",
-    "- x402 endpoint list: https://trader.rigoblock.com/.well-known/x402.json",
-    "- Tool catalog: https://trader.rigoblock.com/api/tools",
-    "- AI plugin manifest: https://trader.rigoblock.com/.well-known/ai-plugin.json",
-    "- Supported chains: https://trader.rigoblock.com/api/chains",
+    `- x402 endpoint list: ${publicUrl("/.well-known/x402.json")}`,
+    `- Tool catalog: ${publicUrl("/api/tools")}`,
+    `- AI plugin manifest: ${publicUrl("/.well-known/ai-plugin.json")}`,
+    `- Supported chains: ${publicUrl("/api/chains")}`,
     "",
     "Direct tool invocation is POST /api/tools?toolName={name}. Tool discovery is GET /api/tools. They are separate operations with separate prices.",
   ];
@@ -357,22 +422,22 @@ app.get("/sitemap.xml", (c) => {
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<urlset xmlns="https://www.sitemaps.org/schemas/sitemap/0.9">',
       "  <url>",
-      "    <loc>https://trader.rigoblock.com/</loc>",
+      `    <loc>${getPublicOrigin()}/</loc>`,
       "    <changefreq>weekly</changefreq>",
       "    <priority>1.0</priority>",
       "  </url>",
       "  <url>",
-      "    <loc>https://trader.rigoblock.com/openapi.json</loc>",
+      `    <loc>${publicUrl("/openapi.json")}</loc>`,
       "    <changefreq>monthly</changefreq>",
       "    <priority>0.8</priority>",
       "  </url>",
       "  <url>",
-      "    <loc>https://trader.rigoblock.com/.well-known/ai-plugin.json</loc>",
+      `    <loc>${publicUrl("/.well-known/ai-plugin.json")}</loc>`,
       "    <changefreq>monthly</changefreq>",
       "    <priority>0.8</priority>",
       "  </url>",
       "  <url>",
-      "    <loc>https://trader.rigoblock.com/llms.txt</loc>",
+      `    <loc>${publicUrl("/llms.txt")}</loc>`,
       "    <changefreq>monthly</changefreq>",
       "    <priority>0.8</priority>",
       "  </url>",
@@ -409,9 +474,9 @@ app.get("/robots.txt", (c) => {
       "Content-Signal: ai-train=no, search=yes, ai-input=yes",
       "",
       "# LLM integration guide",
-      "LLMs: https://trader.rigoblock.com/llms.txt",
+      `LLMs: ${publicUrl("/llms.txt")}`,
       "",
-      "Sitemap: https://trader.rigoblock.com/sitemap.xml",
+      `Sitemap: ${publicUrl("/sitemap.xml")}`,
     ].join("\n"),
   );
 });
@@ -437,9 +502,9 @@ app.get("/.well-known/ai-plugin.json", (c) =>
     },
     api: {
       type: "openapi",
-      url: "https://trader.rigoblock.com/openapi.json",
+      url: publicUrl("/openapi.json"),
     },
-    logo_url: "https://trader.rigoblock.com/favicon.png",
+    logo_url: publicUrl("/favicon.png"),
     contact_email: "info@rigoblock.com",
     legal_info_url: "https://rigoblock.com",
   }),
@@ -485,61 +550,61 @@ app.get("/.well-known/api-catalog", (c) => {
   return c.json({
     linkset: [
       {
-        anchor: "https://trader.rigoblock.com",
+        anchor: getPublicOrigin(),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json", type: "application/openapi+json" },
+          { href: publicUrl("/openapi.json"), type: "application/openapi+json" },
         ],
         "service-doc": [
           { href: "https://github.com/rigoblock/agentic-operator/blob/main/AGENTS.md" },
         ],
         describedby: [
-          { href: "https://trader.rigoblock.com/.well-known/ai-plugin.json", type: "application/json" },
+          { href: publicUrl("/.well-known/ai-plugin.json"), type: "application/json" },
         ],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/chat",
+        anchor: publicUrl("/api/chat"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
-        type: [{ href: "https://trader.rigoblock.com/.well-known/x402.json" }],
+        type: [{ href: publicUrl("/.well-known/x402.json") }],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/quote",
+        anchor: publicUrl("/api/quote"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
-        ],
-      },
-      {
-        anchor: "https://trader.rigoblock.com/api/quote/uniswap",
-        "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/quote/0x",
+        anchor: publicUrl("/api/quote/uniswap"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/oracle/refresh",
+        anchor: publicUrl("/api/quote/0x"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/tools",
+        anchor: publicUrl("/api/oracle/refresh"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
-        type: [{ href: "https://trader.rigoblock.com/.well-known/x402.json" }],
       },
       {
-        anchor: "https://trader.rigoblock.com/api/delegation/execute",
+        anchor: publicUrl("/api/tools"),
         "service-desc": [
-          { href: "https://trader.rigoblock.com/openapi.json" },
+          { href: publicUrl("/openapi.json") },
         ],
-        type: [{ href: "https://trader.rigoblock.com/.well-known/x402.json" }],
+        type: [{ href: publicUrl("/.well-known/x402.json") }],
+      },
+      {
+        anchor: publicUrl("/api/delegation/execute"),
+        "service-desc": [
+          { href: publicUrl("/openapi.json") },
+        ],
+        type: [{ href: publicUrl("/.well-known/x402.json") }],
       },
     ],
   });
@@ -555,12 +620,12 @@ app.get("/.well-known/mcp/server-card.json", (c) =>
         "AI-powered DeFi trading for Rigoblock smart vaults. Swap, bridge, LP, stake, trade perpetuals on GMX and Hyperliquid, and manage positions across 8 chains.",
     },
     transport: {
-      endpoint: "https://trader.rigoblock.com/api/chat",
+      endpoint: publicUrl("/api/chat"),
       protocol: "http",
     },
     capabilities: ["tools"],
     tools: {
-      listEndpoint: "https://trader.rigoblock.com/api/tools",
+      listEndpoint: publicUrl("/api/tools"),
       description: "GET /api/tools returns full OpenAI-compatible function schemas for every available tool",
     },
     payment: {
@@ -575,7 +640,7 @@ app.get("/.well-known/mcp/server-card.json", (c) =>
 // that probe /.well-known/ for structured capability manifests.
 app.get("/.well-known/tools.json", async (c) => {
   const internalRes = await app.fetch(
-    new Request("https://trader.rigoblock.com/api/tools", {
+    new Request(publicUrl("/api/tools"), {
       headers: c.req.raw.headers,
     }),
     c.env,
@@ -589,15 +654,15 @@ app.get("/.well-known/tools.json", async (c) => {
 // This stub exists for agent compatibility frameworks that probe /.well-known/oauth-protected-resource.
 app.get("/.well-known/oauth-protected-resource", (c) =>
   c.json({
-    resource: "https://trader.rigoblock.com",
+    resource: getPublicOrigin(),
     authorization_servers: [],
     bearer_methods_supported: [],
-    resource_documentation: "https://trader.rigoblock.com/.well-known/ai-plugin.json",
-    resource_policy_uri: "https://trader.rigoblock.com/.well-known/x402.json",
+    resource_documentation: publicUrl("/.well-known/ai-plugin.json"),
+    resource_policy_uri: publicUrl("/.well-known/x402.json"),
     x402: {
       description:
         "This resource uses x402 micropayments (USDC on Base) instead of OAuth bearer tokens.",
-      discovery_url: "https://trader.rigoblock.com/.well-known/x402.json",
+      discovery_url: publicUrl("/.well-known/x402.json"),
     },
   }),
 );
@@ -609,10 +674,10 @@ app.get("/.well-known/oauth-protected-resource", (c) =>
 // accurately describes the available grant types (none, since payment is via x402).
 app.get("/.well-known/oauth-authorization-server", (c) =>
   c.json({
-    issuer: "https://trader.rigoblock.com",
-    authorization_endpoint: "https://trader.rigoblock.com/.well-known/oauth-authorization-server",
-    token_endpoint: "https://trader.rigoblock.com/.well-known/oauth-authorization-server",
-    jwks_uri: "https://trader.rigoblock.com/.well-known/oauth-authorization-server",
+    issuer: getPublicOrigin(),
+    authorization_endpoint: publicUrl("/.well-known/oauth-authorization-server"),
+    token_endpoint: publicUrl("/.well-known/oauth-authorization-server"),
+    jwks_uri: publicUrl("/.well-known/oauth-authorization-server"),
     grant_types_supported: [],
     response_types_supported: [],
     token_endpoint_auth_methods_supported: [],
@@ -621,7 +686,7 @@ app.get("/.well-known/oauth-authorization-server", (c) =>
       description:
         "This service uses x402 micropayments (USDC on Base) instead of OAuth. " +
         "See /.well-known/x402.json for endpoint pricing and payment instructions.",
-      discovery_url: "https://trader.rigoblock.com/.well-known/x402.json",
+      discovery_url: publicUrl("/.well-known/x402.json"),
     },
   }),
 );
@@ -630,10 +695,10 @@ app.get("/.well-known/oauth-authorization-server", (c) =>
 // Same rationale as oauth-authorization-server above: valid JSON prevents 404 confusion.
 app.get("/.well-known/openid-configuration", (c) =>
   c.json({
-    issuer: "https://trader.rigoblock.com",
-    authorization_endpoint: "https://trader.rigoblock.com/.well-known/openid-configuration",
-    token_endpoint: "https://trader.rigoblock.com/.well-known/openid-configuration",
-    jwks_uri: "https://trader.rigoblock.com/.well-known/openid-configuration",
+    issuer: getPublicOrigin(),
+    authorization_endpoint: publicUrl("/.well-known/openid-configuration"),
+    token_endpoint: publicUrl("/.well-known/openid-configuration"),
+    jwks_uri: publicUrl("/.well-known/openid-configuration"),
     response_types_supported: [],
     subject_types_supported: ["public"],
     id_token_signing_alg_values_supported: [],
@@ -642,10 +707,21 @@ app.get("/.well-known/openid-configuration", (c) =>
       description:
         "This service uses x402 micropayments (USDC on Base) instead of OpenID Connect. " +
         "See /.well-known/x402.json for endpoint pricing and payment instructions.",
-      discovery_url: "https://trader.rigoblock.com/.well-known/x402.json",
+      discovery_url: publicUrl("/.well-known/x402.json"),
     },
   }),
 );
+
+app.get("/openapi.json", async (c) => {
+  const response = await c.env.ASSETS.fetch(c.req.raw);
+  const body = await response.text();
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "application/json; charset=utf-8");
+  return new Response(body.replaceAll(DEFAULT_PUBLIC_ORIGIN, getPublicOrigin()), {
+    status: response.status,
+    headers,
+  });
+});
 
 // Catch-all: serve static assets via the ASSETS binding with CSP headers.
 // This ensures every response (HTML, JS, CSS, images) gets a proper CSP.
@@ -668,18 +744,20 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ) {
+    const configError = validateEnvironmentConfig(env);
+    if (configError) throw new Error(configError);
     // Re-register the Telegram webhook every cron run so it stays in sync with
     // the current CDP_WALLET_SECRET. This self-heals broken webhook registrations
     // without any manual operator action.
     const telegramRefresh = env.TELEGRAM_BOT_TOKEN
       ? (async () => {
           const secret = await getWebhookSecret(env);
-          return ensureWebhookRegistered(env.TELEGRAM_BOT_TOKEN!, env.KV, secret);
+          return ensureWebhookRegistered(env.TELEGRAM_BOT_TOKEN!, env.TELEGRAM_WEBHOOK_URL!, secret);
         })().catch(err => console.warn("[cron] Telegram webhook refresh failed:", err))
       : Promise.resolve();
 
     ctx.waitUntil(Promise.all([
-      withEnv(env, () => runAllSkills(env, processChat)),
+      withEnv(env, () => runAllSkills(env)),
       telegramRefresh,
     ]));
   },

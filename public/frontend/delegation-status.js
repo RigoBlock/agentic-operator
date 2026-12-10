@@ -12,6 +12,7 @@ import {
 } from "./state.js";
 
 import { fetchDelegationStatus, fetchAgentBalance } from "./api.js";
+import { ensureOperatorSession } from "./session.js";
 
 /* ================================================================
    Execution Mode — auto-detected from delegation status
@@ -63,7 +64,7 @@ export function syncExecutionMode() {
  */
 export async function fetchAllDelegationStatuses(vault) {
   try {
-    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&allChains=true`);
+    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&allChains=true`, { headers: apiHeaders() });
     if (!res.ok) return null;
     const data = await res.json();
     // Merge allChainsStatus into the existing delegationState
@@ -77,15 +78,25 @@ export async function fetchAllDelegationStatuses(vault) {
   }
 }
 
-export async function refreshDelegationStatus() {
+const statusRequests = new Map();
+
+export function refreshDelegationStatus() {
   const vault = vaultInput.value.trim();
   if (!vault || vault.length !== 42) {
     updateDelegationUI(null);
     return;
   }
+  const key = `${vault.toLowerCase()}:${currentChainId}`;
+  if (statusRequests.has(key)) return statusRequests.get(key);
+  const request = performRefreshDelegationStatus(vault).finally(() => statusRequests.delete(key));
+  statusRequests.set(key, request);
+  return request;
+}
 
+async function performRefreshDelegationStatus(vault) {
   try {
-    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`);
+    if (connectedAddress) await ensureOperatorSession();
+    const res = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true&allChains=true`, { headers: apiHeaders() });
     if (!res.ok) throw new Error('Failed to fetch');
     const statusJson = await res.json();
     ownershipByVault.set(ownershipKey(vault, currentChainId), statusJson.isOwner === true);
@@ -110,7 +121,7 @@ export async function refreshDelegationStatus() {
         });
         if (confirmRes.ok) {
           // Re-fetch with updated KV
-          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true`);
+          const res2 = await fetch(`/api/delegation/status?vaultAddress=${vault}&chainId=${currentChainId}&verify=true&allChains=true`, { headers: apiHeaders() });
           if (res2.ok) setDelegationState(await res2.json());
         }
       } catch { /* best-effort sync */ }
@@ -127,7 +138,15 @@ export async function refreshDelegationStatus() {
       fetchAgentBalance(vault);
     }
   } catch {
-    updateDelegationUI(null);
+    updateDelegationUI(delegationState);
+    const badge = document.getElementById('delegation-status-badge');
+    const statusText = document.getElementById('delegation-status-text');
+    const setupBtn = document.getElementById('delegation-setup-btn');
+    badge.className = 'delegation-status stale';
+    statusText.textContent = 'Status unavailable';
+    setupBtn.style.display = '';
+    setupBtn.textContent = 'Retry';
+    setupBtn.onclick = () => refreshDelegationStatus();
   }
 }
 
@@ -185,12 +204,13 @@ export function updateDelegationUI(state) {
 
   if (!state || (!state.enabled && !state.isActiveOnChain && !anyDelegated)) {
     // Completely not set up — no agent wallet at all
+    const checking = !!vaultInput.value.trim() && !state;
     badge.className = 'delegation-status inactive';
-    statusText.textContent = 'Not set up';
+    statusText.textContent = checking ? 'Checking…' : 'Not set up';
     setupBtn.style.display = '';
-    setupBtn.textContent = 'Set Up Delegation';
+    setupBtn.textContent = checking ? 'Refresh' : 'Set Up Delegation';
     setupBtn.title = '';
-    setupBtn.onclick = () => window.openDelegationSetup();
+    setupBtn.onclick = checking ? () => refreshDelegationStatus() : () => window.openDelegationSetup();
     revokeBtn.style.display = 'none';
     if (telegramSection) telegramSection.style.display = 'none';
     if (telegramBtn) telegramBtn.style.display = 'none';
@@ -267,9 +287,9 @@ export function updateDelegationUI(state) {
     revokeBtn.style.display = anyDelegated ? '' : 'none';
     revokeBtn.textContent = 'Revoke';
     revokeBtn.onclick = () => window.openRevokeModal();
-    // Telegram section: only visible when delegation is active on this chain
+    // Telegram is available on every supported network for an authenticated vault owner.
     if (telegramSection) {
-      telegramSection.style.display = isOnChain ? '' : 'none';
+      telegramSection.style.display = state.isOwner ? '' : 'none';
     }
     if (telegramBadge && telegramStatusText) {
       if (state.telegramPaired) {
@@ -281,10 +301,10 @@ export function updateDelegationUI(state) {
       }
     }
     if (telegramBtn) {
-      telegramBtn.style.display = (isOnChain && !state.telegramPaired) ? '' : 'none';
+      telegramBtn.style.display = (state.isOwner && !state.telegramPaired) ? '' : 'none';
     }
     if (telegramResetBtn) {
-      telegramResetBtn.style.display = (isOnChain && state.telegramPaired) ? '' : 'none';
+      telegramResetBtn.style.display = (state.isOwner && state.telegramPaired) ? '' : 'none';
     }
 
     // Execution mode toggle — visible in chat input when delegation is active
@@ -302,7 +322,7 @@ export function updateDelegationUI(state) {
     // Per-chain values come from the backend chainsSponsoredGas map; fall back
     // to the legacy chainSponsoredGas (current chain only) / sponsoredGas (global).
     if (sponsorToggles) {
-      const activeSet = new Set(state.activeChains || []);
+      const activeSet = new Set(state.delegatedChains || state.activeChains || []);
       if (isOnChain) activeSet.add(currentChainId);
       const chains = MAINNET_CHAINS_LIST.filter(c => activeSet.has(c.id));
       const select = document.getElementById('sponsor-chain-select');
@@ -330,9 +350,9 @@ export function updateDelegationUI(state) {
     if (state.agentAddress) {
       const addr = state.agentAddress;
       const sca = state.chainDelegation?.scaAddress;
-      const short = addr.slice(0, 6) + '\u2026' + addr.slice(-4);
+      const short = addr.slice(0, 6) + '...' + addr.slice(-4);
       agentAddr.textContent = sca
-        ? `Agent: ${short} · HyperEVM account: ${sca.slice(0, 6)}\u2026${sca.slice(-4)}`
+        ? `Agent: ${short} · HyperEVM account: ${sca.slice(0, 6)}...${sca.slice(-4)}`
         : `Agent: ${short}`;
       agentAddr.title = sca
         ? `${addr} (signer) — HyperEVM sponsored account: ${sca}`
@@ -381,10 +401,18 @@ export function updateDelegationUI(state) {
         if (state.isActiveOnChain) activeChainSet.add(currentChainId);
         else activeChainSet.delete(currentChainId);
       }
+      for (const [cid, chainStatus] of Object.entries(state.allChainsStatus || {})) {
+        const id = Number(cid);
+        if (chainStatus.delegatedCount > 0) activeChainSet.add(id);
+        else if (!chainStatus.unavailable) activeChainSet.delete(id);
+      }
       chipsEl.innerHTML = MAINNET_CHAINS_LIST.map(function(c) {
+        const chainStatus = state.allChainsStatus?.[String(c.id)];
         const isActive = activeChainSet.has(c.id);
-        return '<span class="chain-chip' + (isActive ? ' active' : '') + '">' +
-          '<span class="cc-dot"></span>' + c.name + '</span>';
+        const unavailable = chainStatus?.unavailable === true;
+        const title = unavailable ? ` title="${escapeHtml(chainStatus.error || 'RPC check failed')}"` : '';
+        return '<span class="chain-chip' + (isActive ? ' active' : '') + (unavailable ? ' unavailable' : '') + '"' + title + '>' +
+          '<span class="cc-dot"></span>' + c.name + (unavailable ? ' (unknown)' : '') + '</span>';
       }).join('');
       chipsEl.style.display = '';
     } else {

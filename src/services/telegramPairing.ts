@@ -6,12 +6,11 @@
  *      → generates a 6-char code, stores in KV with 5 min TTL
  *   2. Telegram: user sends `/pair ABC123` to the bot
  *      → verifies code, links telegramUserId → operatorAddress + vault
- *   3. Subsequent Telegram messages are routed to processChat() using stored context
+ *   3. Subsequent Telegram messages use this context through Think Messengers
  *
  * KV keys:
  *   `tg-pair:{code}`           → TelegramPairingCode (5 min TTL)
  *   `tg-user:{telegramUserId}` → TelegramUser (persistent)
- *   `tg-conv:{telegramUserId}` → TelegramConversation (24h TTL)
  *   `tg-addr:{operatorAddress}`→ telegramUserId (reverse lookup for web→tg push)
  */
 
@@ -20,8 +19,6 @@ import type {
   TelegramUser,
   TelegramVaultLink,
   TelegramPairingCode,
-  TelegramConversation,
-  ChatMessage,
 } from "../types.js";
 import type { Address } from "viem";
 
@@ -35,10 +32,6 @@ function tgUserKey(telegramUserId: number): string {
   return `tg-user:${telegramUserId}`;
 }
 
-function tgConvKey(telegramUserId: number): string {
-  return `tg-conv:${telegramUserId}`;
-}
-
 function tgAddrKey(operatorAddress: string): string {
   return `tg-addr:${operatorAddress.toLowerCase()}`;
 }
@@ -46,8 +39,6 @@ function tgAddrKey(operatorAddress: string): string {
 // ── TTLs ──────────────────────────────────────────────────────────────
 
 const PAIR_CODE_TTL = 5 * 60;          // 5 minutes
-const CONV_TTL = 24 * 60 * 60;         // 24 hours
-const MAX_CONV_MESSAGES = 20;           // Keep last N messages per conversation
 
 // Pairing-code guessing is throttled per Telegram user: 5 failures lock the
 // user out of pairing for 15 minutes. The code is 30 bits, single-use, and
@@ -181,6 +172,13 @@ export async function verifyPairingCode(
 
   // Reverse lookup: operator address → telegram user ID
   await kv.put(tgAddrKey(pairData.operatorAddress), String(telegramUserId));
+  const [persistedUser, persistedReverse] = await Promise.all([
+    getTelegramUser(kv, telegramUserId),
+    kv.get(tgAddrKey(pairData.operatorAddress)),
+  ]);
+  if (!persistedUser || persistedReverse !== String(telegramUserId)) {
+    throw new Error("Telegram pairing could not be persisted. Please retry with a new code.");
+  }
 
   // Successful pairing clears the failed-attempt counter.
   await kv.delete(attKey);
@@ -242,87 +240,3 @@ export async function getTelegramUserIdByAddress(
   return user ? user.telegramUserId : null;
 }
 
-// ── Conversation state ────────────────────────────────────────────────
-
-export async function getConversation(
-  kv: KVNamespace,
-  telegramUserId: number,
-): Promise<TelegramConversation | null> {
-  const raw = await kv.get(tgConvKey(telegramUserId));
-  return raw ? (JSON.parse(raw) as TelegramConversation) : null;
-}
-
-export async function saveConversation(
-  kv: KVNamespace,
-  telegramUserId: number,
-  conv: TelegramConversation,
-): Promise<void> {
-  // Trim to max messages
-  if (conv.messages.length > MAX_CONV_MESSAGES) {
-    conv.messages = conv.messages.slice(-MAX_CONV_MESSAGES);
-  }
-  conv.lastActivity = Date.now();
-  await kv.put(tgConvKey(telegramUserId), JSON.stringify(conv), {
-    expirationTtl: CONV_TTL,
-  });
-}
-
-export async function clearConversation(
-  kv: KVNamespace,
-  telegramUserId: number,
-): Promise<void> {
-  await kv.delete(tgConvKey(telegramUserId));
-}
-
-// ── Vault switching ───────────────────────────────────────────────────
-
-/** Switch the active vault for a Telegram user. Returns the new active vault or null. */
-export async function switchActiveVault(
-  kv: KVNamespace,
-  telegramUserId: number,
-  vaultIdentifier: string, // name or address prefix
-): Promise<TelegramVaultLink | null> {
-  const user = await getTelegramUser(kv, telegramUserId);
-  if (!user || user.vaults.length === 0) return null;
-
-  const lower = vaultIdentifier.toLowerCase();
-  const idx = user.vaults.findIndex(
-    (v) =>
-      v.name.toLowerCase().includes(lower) ||
-      v.address.toLowerCase().startsWith(lower) ||
-      v.address.toLowerCase() === lower,
-  );
-  if (idx < 0) return null;
-
-  user.activeVaultIndex = idx;
-  await saveTelegramUser(kv, user);
-
-  // Clear conversation when switching vaults (different context)
-  await clearConversation(kv, telegramUserId);
-
-  return user.vaults[idx];
-}
-
-/** Unlink (unpair) a vault from Telegram. */
-export async function unlinkVault(
-  kv: KVNamespace,
-  telegramUserId: number,
-  vaultAddress: string,
-): Promise<boolean> {
-  const user = await getTelegramUser(kv, telegramUserId);
-  if (!user) return false;
-
-  const before = user.vaults.length;
-  user.vaults = user.vaults.filter(
-    (v) => v.address.toLowerCase() !== vaultAddress.toLowerCase(),
-  );
-  if (user.vaults.length === before) return false;
-
-  // Adjust active index
-  if (user.activeVaultIndex >= user.vaults.length) {
-    user.activeVaultIndex = Math.max(0, user.vaults.length - 1);
-  }
-  await saveTelegramUser(kv, user);
-  await clearConversation(kv, telegramUserId);
-  return true;
-}

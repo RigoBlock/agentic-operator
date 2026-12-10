@@ -19,13 +19,20 @@ const {
   mockExecuteStoredSimulation,
   mockFormatOutcomesMarkdown,
   mockRunTransactionFlow,
+  mockSettleInternalX402Payment,
 } = vi.hoisted(() => ({
   mockVerifyOperatorAuth: vi.fn(),
   mockProcessChat: vi.fn(),
   mockExecuteStoredSimulation: vi.fn(),
   mockFormatOutcomesMarkdown: vi.fn(),
   mockRunTransactionFlow: vi.fn(),
+  mockSettleInternalX402Payment: vi.fn(),
 }));
+
+vi.mock("../src/middleware/x402.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/middleware/x402.js")>();
+  return { ...actual, settleInternalX402Payment: mockSettleInternalX402Payment };
+});
 
 vi.mock("../src/services/auth.js", () => ({
   verifyOperatorRequestAuth: mockVerifyOperatorAuth,
@@ -38,8 +45,15 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  processChat: mockProcessChat,
+vi.mock("../src/agent/chatTurn.js", () => ({
+  runThinkChat: mockProcessChat,
+}));
+
+vi.mock("../src/services/inferenceBudget.js", () => ({
+  reserveInferenceBudget: vi.fn(async () => ({ allowed: true })),
+  settleInferenceBudget: vi.fn(),
+  releaseInferenceBudget: vi.fn(),
+  DEFAULT_INFERENCE_DAILY_LIMIT_USD: 10,
 }));
 
 vi.mock("../src/services/execution.js", () => ({
@@ -88,6 +102,7 @@ function createApp() {
     }
     if (c.req.header("x-simulate-x402-paid")) {
       c.set("x402Paid", true);
+      c.set("x402Payment", { context: {} } as any);
     }
     await next();
   });
@@ -98,7 +113,12 @@ function createApp() {
 describe("POST /api/chat auth gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockProcessChat.mockResolvedValue({ reply: "ok" } as ChatResponse);
+    mockProcessChat.mockResolvedValue({
+      reply: "ok",
+      modelsUsed: ["test/model"],
+      finalModel: "test/model",
+      usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+    } as ChatResponse);
   });
 
   it("grants operatorVerified when header auth address owns the vault", async () => {
@@ -114,6 +134,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
@@ -135,6 +156,28 @@ describe("POST /api/chat auth gate", () => {
     const ctx = mockProcessChat.mock.calls[0][2];
     expect(ctx.operatorVerified).toBe(true);
     expect(ctx.operatorAddress?.toLowerCase()).toBe(ATTACKER_ADDRESS.toLowerCase());
+  });
+
+  it("allows a verified operator to use Think internal billing", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: {
+        "x-operator-address": ATTACKER_ADDRESS,
+        "x-auth-signature": "0x1234",
+        "x-auth-timestamp": String(Date.now()),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "hello" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+      }),
+    }, { KV: createMockKV() } as Env);
+
+    expect(res.status).toBe(200);
+    expect(mockProcessChat).toHaveBeenCalledOnce();
   });
 
   it("rejects delegated execution when header auth address does NOT own the vault", async () => {
@@ -192,6 +235,22 @@ describe("POST /api/chat auth gate", () => {
     expect(ctx.executionMode).toBe("manual");
   });
 
+  it("does not let a provider key bypass operator auth and paid Rigoblock tools", async () => {
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "swap all to USDC" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+        aiApiKey: "caller-provider-key",
+      }),
+    }, { KV: createMockKV() } as Env);
+    expect(res.status).toBe(401);
+    expect(mockProcessChat).not.toHaveBeenCalled();
+  });
+
   it("rejects requests with no auth and no x402 payment", async () => {
     const app = createApp();
     const res = await app.request(
@@ -220,7 +279,7 @@ describe("POST /api/chat auth gate", () => {
       "/api/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "true" },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
           chainId: CHAIN_ID,
@@ -258,6 +317,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "deploy a smart pool" }],
@@ -310,8 +370,7 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    const overrides = JSON.parse(res.headers.get("Settlement-Overrides")!);
-    expect(overrides.amount).toBe("$0.0024");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0024");
   });
 
   it("uses each deterministic tool's direct endpoint price", async () => {
@@ -383,14 +442,16 @@ describe("POST /api/chat auth gate", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0030");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0010");
   });
 
-  it("returns JSON with the actual Settlement-Overrides amount for a paid stream request", async () => {
+  it("settles paid JSON responses using reported token usage", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     mockProcessChat.mockResolvedValue({
       reply: "ok",
       toolCalls: [],
+      modelsUsed: ["moonshotai/kimi-k3.1-pro-highspeed"],
+      finalModel: "moonshotai/kimi-k3.1-pro-highspeed",
       usage: { inputTokens: 1000, cachedInputTokens: 500, outputTokens: 100 },
     } as ChatResponse);
     const app = createApp();
@@ -415,14 +476,34 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    // Streaming would lose the cost header and charge the full upto ceiling.
     expect(res.headers.get("content-type")).toContain("application/json");
-    const overrides = JSON.parse(res.headers.get("Settlement-Overrides")!);
-    // uncached 500*$4 + cached 500*$0.20 + output 100*$20, plus 25% margin
-    expect(overrides.amount).toBe("$0.0051");
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0055");
+    expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 
-  it("keeps SSE streaming only when no x402 settlement is required", async () => {
+  it("does not charge server token rates when the caller supplies the provider key", async () => {
+    mockProcessChat.mockResolvedValue({
+      reply: "quote ready",
+      toolCalls: [{ name: "get_swap_quote", arguments: {}, result: "quote", error: false }],
+      modelsUsed: ["caller/model"],
+      usage: { inputTokens: 100000, cachedInputTokens: 0, outputTokens: 10000 },
+    } as ChatResponse);
+    const app = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "1" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "quote ETH" }],
+        chainId: CHAIN_ID,
+        vaultAddress: VICTIM_VAULT,
+        aiApiKey: "caller-provider-key",
+      }),
+    }, { KV: createMockKV() } as Env);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.headers.get("Settlement-Overrides")!).amount).toBe("$0.0020");
+  });
+
+  it("returns JSON when no verified payment context is present", async () => {
     mockVerifyOperatorAuth.mockResolvedValue(undefined);
     const app = createApp();
     const res = await app.request(
@@ -434,6 +515,7 @@ describe("POST /api/chat auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: "hello" }],
@@ -445,9 +527,8 @@ describe("POST /api/chat auth gate", () => {
       { KV: createMockKV() } as Env,
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const text = await res.text();
-    expect(text).toContain('"type":"done"');
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await res.json() as ChatResponse).reply).toBe("ok");
   });
 
   it("still enforces ownership for a REAL vault address (zero-address fix is not a bypass)", async () => {
@@ -521,20 +602,18 @@ describe("POST /api/chat auth gate", () => {
       { description: "First transaction", chainId: CHAIN_ID },
       { description: "Second transaction", chainId: CHAIN_ID },
     ];
-    mockProcessChat.mockResolvedValue({ reply: "Two transactions ready", transactions } as ChatResponse);
-    mockRunTransactionFlow.mockResolvedValue({
-      kind: "pending_confirmation",
+    mockProcessChat.mockResolvedValue({
+      reply: "Two transactions ready",
       transactions,
       operationId: "stored-operation-2",
-      reply: "Two transactions ready",
-    });
+    } as ChatResponse);
 
     const app = createApp();
     const res = await app.request(
       "/api/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-simulate-x402-paid": "true" },
         body: JSON.stringify({
           messages: [{ role: "user", content: "do it" }],
           chainId: CHAIN_ID,
@@ -550,7 +629,7 @@ describe("POST /api/chat auth gate", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(mockRunTransactionFlow.mock.calls[0][6]).toBe("confirm");
+    expect(mockRunTransactionFlow).not.toHaveBeenCalled();
     expect(((await res.json()) as any).operationId).toBe("stored-operation-2");
   });
 });

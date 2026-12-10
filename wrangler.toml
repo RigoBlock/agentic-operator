@@ -1,17 +1,30 @@
 name = "agentic-operator"
 main = "src/index.ts"
-compatibility_date = "2024-11-01"
+compatibility_date = "2026-12-04"
 compatibility_flags = ["nodejs_compat"]
-
-# Match the dashboard settings (the *.workers.dev subdomain and preview URLs
-# are enabled in the Cloudflare Dashboard).
+minify = true
+find_additional_modules = true
+base_dir = "./src"
 workers_dev = true
 preview_urls = true
 
-[vars]
+[build]
+command = "npx esbuild src/services/gmxSdkRuntime.ts --bundle --platform=node --format=esm --minify --external:node:* --external:cloudflare:* --external:node-liblzma --loader:.node=empty --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=src/services/gmxSdkRuntime.js"
 
-# Cloudflare AI binding — runs catalog models (default LLM:
-# moonshotai/kimi-k3.1-pro-highspeed) directly through Cloudflare AI.
+[[rules]]
+type = "ESModule"
+globs = ["**/gmxSdkRuntime.js"]
+
+[vars]
+PUBLIC_ORIGIN = "https://trader.rigoblock.com"
+TELEGRAM_WEBHOOK_URL = "https://trader.rigoblock.com/messengers/telegram/webhook"
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+# Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
+# (default: @cf/deepseek-ai/deepseek-v4.1-flash-1017) through agents/models/ai-sdk.
 # Bindings don't require an API token.
 [ai]
 binding = "AI"
@@ -37,7 +50,31 @@ id = "2c0f24cd5916471ab4e2cd8d3fd1b1b7"
 name = "PENDING_OPERATIONS"
 class_name = "PendingOperation"
 
+[[durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[durable_objects.bindings]]
+name = "RIGOBLOCK_THINK"
+class_name = "RigoblockThink"
+
+[[durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"
+
 [exports.PendingOperation]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.RigoblockAgent]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.RigoblockThink]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.InferenceBudget]
 type = "durable-object"
 storage = "sqlite"
 
@@ -47,46 +84,36 @@ storage = "sqlite"
 # ZEROX_API_KEY         — 0x Swap API key (https://dashboard.0x.org)
 # ALCHEMY_API_KEY       — Alchemy RPC key
 # ALCHEMY_GAS_POLICY_ID — (Optional) Alchemy Gas Manager policy ID for sponsored agent gas
-# TELEGRAM_BOT_TOKEN    — (Optional) Telegram Bot API token from @BotFather
+# TELEGRAM_BOT_TOKEN    — Telegram Bot API token from @BotFather
+# TELEGRAM_BOT_USERNAME — Bot username without @, used by Think Messengers
+# TELEGRAM_WEBHOOK_SECRET — Secret used to verify Telegram webhooks
 # CDP_API_KEY_ID        — Coinbase Developer Platform API key ID
 # CDP_API_KEY_SECRET    — Coinbase Developer Platform API key secret
 # CDP_WALLET_SECRET     — Coinbase Developer Platform wallet secret (agent wallet signing)
 
 # ── Routes ─────────────────────────────────────────────────────────────
-# Match the remote dashboard configuration so deploys don't accidentally
-# drop existing routes. Patterns are ordered from most-specific to root.
+# Production and Preview use separate base domains. The Preview-only root domain
+# serves <preview-name>.staging.rigoblock.com without a *.trader.rigoblock.com wildcard.
 [[routes]]
-pattern = "trader.rigoblock.com/api/oracle/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/tools/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/quote/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/chat/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/telegram/*"
-zone_name = "rigoblock.com"
-
-[[routes]]
-pattern = "trader.rigoblock.com/api/gas-policy"
+pattern = "trader.rigoblock.com/*"
 zone_name = "rigoblock.com"
 
 [[routes]]
 pattern = "trader.rigoblock.com"
 zone_name = "rigoblock.com"
 custom_domain = true
+previews_enabled = false
+
+[[routes]]
+pattern = "staging.rigoblock.com"
+zone_name = "rigoblock.com"
+custom_domain = true
+enabled = false
+previews_enabled = true
 
 # ── CPU time limit ─────────────────────────────────────────────────────
-# DeepSeek reasoning takes 15-20s of active CPU, plus Llama tool pass.
-# 2-minute CPU budget matches the client-side AbortController timeout.
+# The CPU budget covers model orchestration and tool preparation; provider wait
+# time is not billed as active Worker CPU time.
 # Note: CPU time only counts active JS execution — waiting on fetch()/AI
 # subrequests is wall time (unlimited for HTTP requests while client connected).
 [limits]
@@ -97,3 +124,33 @@ cpu_ms = 120000
 # based on each strategy's configured interval (min 5 min, default 480 min).
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Previews belong to the existing agentic-operator Worker. Each Preview gets
+# isolated Durable Object storage automatically; cron and production routes are
+# deliberately not configurable here.
+[previews.vars]
+PUBLIC_ORIGIN = "https://trader.staging.rigoblock.com"
+TELEGRAM_WEBHOOK_URL = "https://trader.staging.rigoblock.com/messengers/telegram/webhook"
+
+[previews.ai]
+binding = "AI"
+
+[[previews.kv_namespaces]]
+binding = "KV"
+id = "1de3d588f6c5465290886ba358bc6215"
+
+[[previews.durable_objects.bindings]]
+name = "PENDING_OPERATIONS"
+class_name = "PendingOperation"
+
+[[previews.durable_objects.bindings]]
+name = "RIGOBLOCK_AGENT"
+class_name = "RigoblockAgent"
+
+[[previews.durable_objects.bindings]]
+name = "RIGOBLOCK_THINK"
+class_name = "RigoblockThink"
+
+[[previews.durable_objects.bindings]]
+name = "INFERENCE_BUDGET"
+class_name = "InferenceBudget"

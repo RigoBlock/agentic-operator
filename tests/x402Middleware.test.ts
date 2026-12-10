@@ -5,7 +5,8 @@
  * operator sessions/signatures authenticate (middleware/operatorAuth.ts) but
  * never exempt from payment. These tests guard that invariant — every
  * regression of the historical "authenticated users skip payment" bug class
- * fails here.
+ * fails here. BYO provider keys waive only the inference fee; tool execution
+ * retains its deterministic x402 price.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
@@ -87,7 +88,7 @@ describe("payment-only invariant (regression: no auth bypass)", () => {
     expect(res.status).toBe(503);
   });
 
-  it("the HttpOnly session cookie does NOT skip payment", async () => {
+  it("a legacy session cookie is ignored and does NOT skip payment", async () => {
     const { app, env } = createApp();
     const res = await app.request(
       "/api/chat",
@@ -95,6 +96,18 @@ describe("payment-only invariant (regression: no auth bypass)", () => {
       env,
     );
     expect(res.status).toBe(503);
+  });
+});
+
+describe("BYO provider billing", () => {
+  it("does not charge inference when the caller supplies a provider key", async () => {
+    const { app, env } = createApp();
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messages: [], aiApiKey: "user-provider-key" }),
+    }, env);
+    expect(res.status).toBe(200);
   });
 });
 

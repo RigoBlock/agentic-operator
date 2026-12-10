@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { TOOL_DEFINITIONS } from "../src/llm/tools.js";
-import { CORE_PROMPT, DOMAIN_PROMPTS, CORE_TOOLS } from "../src/llm/prompts.js";
+import { CORE_PROMPT, DOMAIN_PROMPTS } from "../src/llm/prompts.js";
 import { TOOL_NAME_ALIASES } from "../src/llm/client.js";
 
 // Tool names that MUST exist (security-relevant)
@@ -128,9 +128,6 @@ describe("TOOL_DEFINITIONS", () => {
     expect(TOOL_NAME_ALIASES.equalize_nav).toBe("crosschain_sync");
   });
 
-  it("includes verify_token in CORE_TOOLS so it is always available for disambiguation", () => {
-    expect(CORE_TOOLS).toContain("verify_token");
-  });
 });
 
 describe("SYSTEM_PROMPT", () => {
@@ -149,14 +146,16 @@ describe("SYSTEM_PROMPT", () => {
     expect(systemPrompt.toLowerCase()).toContain("delegation");
   });
 
-  it("instructs the LLM to call verify_token when the user answers a token disambiguation question", () => {
-    expect(systemPrompt.toLowerCase()).toContain("verify_token");
-    expect(systemPrompt.toLowerCase()).toContain("disambiguation");
+  it("instructs direct address retries and limits verification to exact names on the current chain", () => {
+    const prompt = systemPrompt.toLowerCase();
+    expect(prompt).toContain("contract address, retry the original operation directly");
+    expect(prompt).toContain("use verify_token only for an exact coingecko name");
+    expect(prompt).toContain("always on the current chain");
   });
 
   it("instructs the LLM to use get_tool_menu for tool-menu requests instead of answering from its own assumptions", () => {
     expect(systemPrompt).toContain("get_tool_menu");
-    expect(CORE_TOOLS).toContain("get_tool_menu");
+    expect(TOOL_DEFINITIONS.some((tool) => tool.function.name === "get_tool_menu")).toBe(true);
   });
 });
 
@@ -221,6 +220,5 @@ describe("get_tool_menu handler", () => {
     const result = await handle_get_tool_menu({} as never, {} as never, {}, "get_tool_menu");
     expect(result.metadata).toHaveProperty("toolCategories");
     expect((result.metadata as { toolCategories: string[] }).toolCategories).toContain("hyperliquid");
-    expect(result.selfContained).toBe(true);
   });
 });

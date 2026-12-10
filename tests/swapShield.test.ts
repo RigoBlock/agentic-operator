@@ -127,6 +127,7 @@ describe("Swap Shield — checkSwapPrice", () => {
     expect(parseFloat(result.divergencePct)).toBeGreaterThan(5);
     expect(result.reason).toContain("Swap Shield blocked");
     expect(result.reason).toContain("oracle");
+    expect(result.reason).toContain("/swapshield");
     expect(result.deltaBps).toBe(2000);
     expect(result.priceFeedExists).toBe(true);
   });

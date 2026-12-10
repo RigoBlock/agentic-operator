@@ -144,9 +144,9 @@ export const TOOL_DEFINITIONS = [
     function: {
       name: "verify_token",
       description:
-        "Verify a token address or name against CoinGecko and register it for the current chain. " +
-        "Use this when a previous swap or quote failed because a token symbol could not be resolved " +
-        "or was ambiguous. The registry only stores mappings that CoinGecko confirms.",
+        "Verify a token contract address on-chain, or an exact token name against CoinGecko, and register it for the current chain only. " +
+        "Use this when a previous swap or quote failed because a token symbol could not be resolved or was ambiguous. " +
+        "A contract address supplied for a new operation can also be used directly without registration.",
       parameters: {
         type: "object",
         properties: {
@@ -156,11 +156,7 @@ export const TOOL_DEFINITIONS = [
           },
           identifier: {
             type: "string",
-            description: "Contract address (0x...) or exact token name as shown on CoinGecko",
-          },
-          chain: {
-            type: "string",
-            description: "Target chain name or ID. Only needed if different from the current chain.",
+            description: "Contract address (0x...) or exact token name as shown on CoinGecko; always verified on the current chain",
           },
         },
         required: ["symbol", "identifier"],

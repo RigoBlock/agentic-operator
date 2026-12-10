@@ -4,6 +4,10 @@ dist/
 .dev.vars.*
 !.dev.vars.example
 .wrangler/
+.wrangler-build/
+public/frontend/think-chat.js
+public/frontend/settings-ui.js
+src/services/gmxSdkRuntime.js
 *.log
 .env
 .env.*

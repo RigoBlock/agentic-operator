@@ -14,7 +14,7 @@
 
 import type { Env, RequestContext, TransactionDraft } from "../types.js";
 import type { Address } from "viem";
-import type { StrategySkill, SkillToolDefinition, SkillToolResult, ProcessChatFn } from "./types.js";
+import type { StrategySkill, SkillToolDefinition, SkillToolResult } from "./types.js";
 import { getTelegramUserIdByAddress } from "../services/telegramPairing.js";
 import { sendMessage, escapeHtml } from "../services/telegram.js";
 import { executeTxList, formatOutcomesMarkdown } from "../services/execution.js";
@@ -442,7 +442,7 @@ async function handleList(
 
 // ── Cron Executor ─────────────────────────────────────────────────────
 
-async function runDueTwapOrders(env: Env, _processChat: ProcessChatFn): Promise<void> {
+async function runDueTwapOrders(env: Env): Promise<void> {
   const kv = env.KV;
   const now = Date.now();
   const list = await kv.list({ prefix: TWAP_PREFIX });
@@ -488,8 +488,7 @@ async function runDueTwapOrders(env: Env, _processChat: ProcessChatFn): Promise<
         // Direct tool call — bypasses the LLM entirely for deterministic execution.
         // Each slice calls build_vault_swap with structured args (token addresses,
         // amount, chain, dex). This is faster, cheaper, and fully deterministic
-        // compared to the old approach of formatting a natural language instruction
-        // and routing it through processChat → LLM → tool call.
+        // compared with routing each slice through an LLM turn.
         const sellRef = order.sellTokenAddress || order.sellToken;
         const buyRef = order.buyTokenAddress || order.buyToken;
 

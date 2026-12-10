@@ -13,8 +13,6 @@
  *     (AIntents eth_call + Across destination fill) remains the final backstop.
  *  2. tryFastPathCrosschainSync — "sync nav from X to Y [using TOKEN]" runs the
  *     tool deterministically, so the confirmation box always carries a real tx.
- *  Plus isTerminalToolError renders route-impossible errors directly instead of
- *  letting the model confabulate a reply that hides them.
  */
 import { describe, it, expect, vi } from "vitest";
 import type { Address } from "viem";
@@ -41,7 +39,6 @@ vi.mock("openai", () => ({
 
 const { getCrosschainQuote, buildCrosschainTransfer, buildCrosschainSync } =
   await import("../src/services/crosschain.js");
-const { isTerminalToolError, tryFastPathCrosschainSync, toolLabel } = await import("../src/llm/client.js");
 
 const VAULT = "0x1111111111111111111111111111111111111111" as Address;
 
@@ -144,76 +141,3 @@ describe("explicit-token validation on HyperEVM routes (data-driven)", () => {
   });
 });
 
-describe("isTerminalToolError", () => {
-  it("treats route-impossible bridge errors as terminal", () => {
-    expect(isTerminalToolError("Error: No matching WETH token on destination chain 999 (HyperEVM). Available: USDC.")).toBe(true);
-    expect(isTerminalToolError("Error: WETH is not bridgeable on chain 42161 (Arbitrum). Available: USDC, USDT, WETH, WBTC.")).toBe(true);
-    expect(isTerminalToolError("Error: No bridgeable token with balance on Arbitrum for NAV equalization. Checked: USDC.")).toBe(true);
-  });
-
-  it("keeps fixable errors non-terminal", () => {
-    expect(isTerminalToolError("Error: NavImpactTooHigh: proposed sync moves NAV by 1.23%, exceeding the 1.00% tolerance. Provide navToleranceBps.")).toBe(false);
-    expect(isTerminalToolError("Error: destinationChain is required for crosschain_sync.")).toBe(false);
-    expect(isTerminalToolError("Error: Insufficient USDC balance on Arbitrum for sync. Available: 2, needed: 50.")).toBe(false);
-  });
-
-  it("keeps shield/revert errors terminal", () => {
-    expect(isTerminalToolError("Error: ⚠️ Swap Shield blocked: price divergence 7.2% exceeds 5% tolerance")).toBe(true);
-    expect(isTerminalToolError("Error: execution reverted: EffectiveSupplyTooLow")).toBe(true);
-  });
-});
-
-describe("toolLabel", () => {
-  it("maps known tools to friendly labels (no raw snake_case in UI)", () => {
-    expect(toolLabel("crosschain_sync")).toBe("NAV sync");
-    expect(toolLabel("crosschain_transfer")).toBe("cross-chain transfer");
-    expect(toolLabel("get_tool_menu")).toBe("tool menu");
-    expect(toolLabel("gmx_get_positions")).toBe("GMX positions");
-  });
-
-  it("falls back to a spaced name for unmapped tools — never snake_case", () => {
-    expect(toolLabel("some_future_tool")).toBe("some future tool");
-    expect(toolLabel("hyperliquid_limit_order")).not.toContain("_");
-  });
-});
-
-describe("tryFastPathCrosschainSync", () => {
-  it("matches the exact prod request with a token", () => {
-    const r = tryFastPathCrosschainSync("crosschain sync nav from arbitrum to hyperEvm using WETH");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "arbitrum", destinationChain: "hyperEvm", token: "WETH" },
-    });
-  });
-
-  it("matches without the crosschain prefix and with 'with'", () => {
-    const r = tryFastPathCrosschainSync("sync nav from arbitrum to hyperEvm with USDC");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "arbitrum", destinationChain: "hyperEvm", token: "USDC" },
-    });
-  });
-
-  it("matches without a token", () => {
-    const r = tryFastPathCrosschainSync("sync nav from base to arbitrum");
-    expect(r).toEqual({
-      name: "crosschain_sync",
-      args: { sourceChain: "base", destinationChain: "arbitrum" },
-    });
-  });
-
-  it("matches multi-word chain names", () => {
-    const r = tryFastPathCrosschainSync("sync nav from bnb chain to polygon");
-    expect(r?.args).toEqual({ sourceChain: "bnb chain", destinationChain: "polygon" });
-  });
-
-  it("does not match explicit-amount syncs (stay on the LLM path)", () => {
-    expect(tryFastPathCrosschainSync("sync 50 usdc from base to arbitrum")).toBeNull();
-  });
-
-  it("does not match questions or unrelated text", () => {
-    expect(tryFastPathCrosschainSync("what is nav sync?")).toBeNull();
-    expect(tryFastPathCrosschainSync("sync nav between my chains")).toBeNull();
-    expect(tryFastPathCrosschainSync("get aggregated nav")).toBeNull();
-  });
-});

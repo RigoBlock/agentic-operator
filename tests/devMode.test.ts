@@ -14,8 +14,9 @@ import {
   DEV_ESCAPE_HATCHES,
 } from "../src/services/devMode.js";
 import type { Env } from "../src/types.js";
+import { createValidTestEnv } from "./testEnv.js";
 
-const base = {} as Env;
+const base = createValidTestEnv();
 
 describe("isDevelopment", () => {
   it("is true only for the exact string 'development'", () => {
@@ -70,6 +71,42 @@ describe("validateEnvironmentConfig", () => {
   it("passes a clean production config (no APP_ENV, no hatches)", () => {
     expect(validateEnvironmentConfig(base)).toBeNull();
     expect(validateEnvironmentConfig({ ...base, APP_ENV: "production" })).toBeNull();
+  });
+
+  it("fails closed and lists missing required secrets and bindings", () => {
+    const err = validateEnvironmentConfig({
+      ...base,
+      PUBLIC_ORIGIN: undefined,
+      UNISWAP_API_KEY: "  ",
+      ALCHEMY_GAS_POLICY_ID: undefined,
+      AI: undefined,
+    });
+
+    expect(err).toContain("PUBLIC_ORIGIN");
+    expect(err).toContain("UNISWAP_API_KEY");
+    expect(err).toContain("ALCHEMY_GAS_POLICY_ID");
+    expect(err).toContain("AI");
+    expect(err).not.toContain(base.ALCHEMY_API_KEY);
+    expect(err).not.toContain(base.CDP_API_KEY_SECRET);
+  });
+
+  it("validates the complete Telegram configuration together", () => {
+    const err = validateEnvironmentConfig({
+      ...base,
+      TELEGRAM_BOT_TOKEN: undefined,
+      TELEGRAM_BOT_USERNAME: " ",
+      TELEGRAM_WEBHOOK_SECRET: undefined,
+      TELEGRAM_WEBHOOK_URL: undefined,
+    });
+    expect(err).toContain("TELEGRAM_BOT_TOKEN");
+    expect(err).toContain("TELEGRAM_BOT_USERNAME");
+    expect(err).toContain("TELEGRAM_WEBHOOK_SECRET");
+    expect(err).toContain("TELEGRAM_WEBHOOK_URL");
+  });
+
+  it("does not silently use the production origin when the Preview origin is dropped", () => {
+    const err = validateEnvironmentConfig({ ...base, PUBLIC_ORIGIN: undefined });
+    expect(err).toContain("Missing required deployment configuration: PUBLIC_ORIGIN");
   });
 
   it("fails closed when a hatch flag is set without APP_ENV=development", () => {

@@ -95,6 +95,7 @@ async function connectWithProvider(provider, name) {
 
       // Sign auth message to prove wallet ownership
       await signAuthMessage();
+      await window.restoreConversations();
 
       // Re-validate vault with ownership check
       if (vaultInput.value.trim().length === 42) await window.validateVault();
@@ -140,6 +141,7 @@ function attachProviderListeners(provider) {
         appendMessage('system', `Account switched to ${connectedAddress.slice(0, 6)}…${connectedAddress.slice(-4)}. Sign in to authenticate.`);
       }
     }
+    window.restoreConversations();
     // validateVault() now handles delegation refresh (skips if non-owner)
     if (vaultInput.value.trim().length === 42) {
       window.validateVault();
@@ -152,7 +154,6 @@ function attachProviderListeners(provider) {
     const newChainId = parseInt(chainIdHex, 16);
     if (CHAIN_NAMES[newChainId]) {
       setCurrentChainId(newChainId);
-      window.updateChainDisplay();
       // Update testnet toggle if needed
       const isTestnet = TESTNET_CHAINS_LIST.some(c => c.id === newChainId);
       const toggle = document.getElementById('testnet-toggle');
@@ -329,6 +330,7 @@ setTimeout(async () => {
         document.getElementById('connect-btn').textContent = 'Disconnect';
         document.getElementById('connect-btn').classList.add('active');
         appendMessage('system', `Reconnected: ${connectedAddress.slice(0, 6)}…${connectedAddress.slice(-4)} ✓`);
+        await window.restoreConversations();
         if (vaultInput.value.trim().length === 42) {
           await window.validateVault();
         }

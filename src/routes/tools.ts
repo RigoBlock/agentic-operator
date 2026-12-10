@@ -5,14 +5,13 @@
  * Useful for agents that want to call specific tools programmatically
  * without paying for LLM processing.
  *
- * Auth: Same model as /api/chat — x402 or browser auth.
- * Vault-modifying tools (build_vault_swap, etc.) require operator auth
- * for delegated execution. Read-only tools work with just x402.
+ * Auth: x402 is always required for API access. Operator authentication is
+ * only for vault ownership and delegated execution, never for payment.
  */
 
 import { Hono } from "hono";
 import type { Env, AppVariables, RequestContext, ExecutionMode, UnsignedTransaction } from "../types.js";
-import { executeToolCall, TOOL_NAME_ALIASES, OPERATOR_VERIFIED_TOOLS } from "../llm/client.js";
+import { invokeToolCall, toolErrorResult, TOOL_NAME_ALIASES, OPERATOR_VERIFIED_TOOLS } from "../llm/client.js";
 import {
   executeStoredSimulation,
   formatOutcomesMarkdown,
@@ -22,7 +21,6 @@ import { runTransactionFlow } from "../services/transactionFlow.js";
 import { TOOL_DEFINITIONS as BASE_TOOL_DEFINITIONS, getToolX402Price } from "../llm/tools.js";
 import { getSkillTools } from "../skills/index.js";
 import { verifyOperatorRequestAuth, verifyOperatorOwnership, AuthError } from "../services/auth.js";
-import { sanitizeError } from "../config.js";
 import type { Address } from "viem";
 
 const tools = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -80,11 +78,9 @@ function getToolCategory(name: string): string {
 // Returns the full catalog with schemas so agents know what each tool does
 // and what arguments to pass. Requires x402 payment (exact scheme, $0.0024 USDC).
 tools.get("/", async (c) => {
-  // Local auth guard: if x402 middleware failed to initialize or payment was
-  // skipped, require operator signature verification. This prevents the paid catalog from
-  // becoming publicly accessible during a facilitator outage.
-  const isOperatorAuth = c.get("operatorAuthVerified") ?? false;
-  if (!c.get("x402Paid") && !isOperatorAuth) {
+  // Payment is mandatory even if the facilitator is unavailable or the caller
+  // presents a valid operator signature or session.
+  if (!c.get("x402Paid")) {
     return c.json({ error: "Authentication required" }, 401);
   }
 
@@ -155,6 +151,8 @@ tools.post("/", async (c) => {
     // but it does NOT prove ownership of the request's vaultAddress. We must still
     // call verifyOperatorRequestAuth with the verified header address and the request's
     // vaultAddress before granting operatorVerified.
+    if (!c.get("x402Paid")) return c.json({ error: "Payment required" }, 402);
+
     const hasBodyAuth = !!(body.operatorAddress && body.authSignature && body.authTimestamp);
     const headerAuth = c.get("operatorAuth");
     const isOperatorAuth = c.get("operatorAuthVerified") ?? false;
@@ -191,8 +189,6 @@ tools.post("/", async (c) => {
       });
       operatorVerified = true;
       verifiedOperatorAddress = headerAuth.address;
-    } else if (!c.get("x402Paid") && !isOperatorAuth) {
-      throw new AuthError("Authentication required", 401);
     }
 
     // If we have a verified header identity but no ownership proof, expose the
@@ -256,7 +252,15 @@ tools.post("/", async (c) => {
     };
 
     const canonicalName = TOOL_NAME_ALIASES[toolName] ?? toolName;
-    const result = await executeToolCall(c.env, ctx, toolName, body.arguments);
+    const result = await invokeToolCall(c.env, ctx, toolName, body.arguments);
+    if (result.error) {
+      return c.json({
+        tool: canonicalName,
+        message: result.message,
+        error: result.message,
+        code: result.error.code,
+      }, result.error.status as 400 | 401 | 403 | 500);
+    }
 
     // Finalize any produced transaction (gas + NAV shield) before returning or executing.
     if (result.transaction) {
@@ -311,12 +315,13 @@ tools.post("/", async (c) => {
       executionResult: result.executionResult,
     });
   } catch (err) {
-    if (err instanceof AuthError) {
-      return c.json({ error: err.message }, err.status as 401 | 403);
-    }
     console.error(`[tools] Error:`, err);
-    const message = sanitizeError(err instanceof Error ? err.message : "Internal error");
-    return c.json({ error: message }, 500);
+    const result = toolErrorResult(err);
+    return c.json({
+      message: result.message,
+      error: result.message,
+      code: result.error!.code,
+    }, result.error!.status as 400 | 401 | 403 | 500);
   }
 });
 

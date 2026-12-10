@@ -74,6 +74,9 @@ async function fetchWithRetry(url: string, init: RequestInit, maxRetries = 2, ti
  * match whichever router the vault adapter will actually call.
  */
 function getHeaders(env: Env, routerVersion: UniversalRouterVersion): Record<string, string> {
+  if (!env.UNISWAP_API_KEY) {
+    throw new Error("UNISWAP_API_KEY is not configured for this deployment.");
+  }
   return {
     "Content-Type": "application/json",
     "x-api-key": env.UNISWAP_API_KEY,
@@ -198,13 +201,10 @@ export async function getUniswapQuote(
     const requestDesc = intent.amountOut
       ? `buy ${intent.amountOut} ${intent.tokenOut} with ${intent.tokenIn}`
       : `sell ${intent.amountIn} ${intent.tokenIn} for ${intent.tokenOut}`;
-    throw new Error(
-      `Uniswap quote failed (${res.status}): ${detail}. ` +
-      `Requested ${requestDesc} on chain ${chainId}. ` +
-      `Note: this error comes directly from the Uniswap Trading API and is unrelated to the Swap Shield. ` +
-      `It usually means there is insufficient on-chain liquidity for this exact amount and token pair. ` +
-      `Try reducing the amount, switching to 0x, or using a different chain.`,
-    );
+    const reason = res.status === 401
+      ? "Uniswap Trading API authentication failed (401)"
+      : `Uniswap quote failed (${res.status})`;
+    throw new Error(`${reason}: ${detail}. Requested ${requestDesc} on chain ${chainId}.`);
   }
 
   const data = await res.json() as Record<string, unknown>;

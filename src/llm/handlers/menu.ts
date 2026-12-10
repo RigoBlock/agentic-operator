@@ -354,7 +354,6 @@ export async function handle_get_tool_menu(
         `Available tool menus: ${Object.keys(MENU_CATEGORIES).join(", ")}. ` +
         `Call get_tool_menu with a category, e.g. category="hyperliquid".`,
       metadata: { toolCategories: Object.keys(MENU_CATEGORIES) },
-      selfContained: true,
     };
   }
 
@@ -406,6 +405,5 @@ export async function handle_get_tool_menu(
   return {
     message,
     metadata: { toolCards: cards, toolMenuCategory: category },
-    selfContained: true,
   };
 }

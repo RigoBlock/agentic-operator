@@ -4,6 +4,8 @@
  */
 
 import './state.js';
+
+window.sendMessage = () => window.dispatchEvent(new Event('rigoblock:send'));
 import './api.js';
 import './payment-ui.js'; // x402 payment onboarding + auto-pay modal
 
@@ -15,25 +17,17 @@ import {
   setExecutionMode, setDelegationState,
   currentChainId,
   connectedAddress,
-  restoreChat,
+  updateSendAvailability,
   commandHistory, historyIndex, historyDraft,
   setHistoryIndex, setHistoryDraft,
 } from './state.js';
 
-import {
-  appendMessage, renderRichContent, makeReasoningBlock,
-  linkifyMarkdownInCell, linkifyUrls,
-} from './chat-ui.js';
+import { appendMessage, renderRichContent } from './chat-ui.js';
 
-import {
-  sendMessage, handleChatResponse, autoProgressAfterTx,
-} from './chat-stream.js';
-
-import {
-  parseDirectToolCall, invokeDirectTool,
-  enhanceGmxPositions, closeGmxPosition, modifyGmxSize,
-  modifyGmxCollateral, refreshGmxPositions,
-} from './chat-ui.js';
+import './think-chat.js';
+import './settings-ui.js';
+import { handleChatResponse } from './chat-transactions.js';
+import { restoreConversations } from './conversations.js';
 
 import {
   showTransactionModal, confirmTransaction,
@@ -64,9 +58,10 @@ import {
   resetSwapShieldTolerance, getNavShieldPct, onNavShieldThresholdChange,
   resetNavShieldThreshold, disableNavShieldThreshold, updateNavShieldUiState, isNavShieldDisabled,
   startShieldTimer, restoreTradeSettings,
-  toggleTestnet, applyTestnetState, updateChainDisplay,
+  toggleTestnet, applyTestnetState,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
   onAiProviderChange, getAiRequestParams,
+  getInferenceDailyLimit, onInferenceLimitChange,
 } from './settings.js';
 
 import {
@@ -91,7 +86,7 @@ import {
 } from './delegation-revoke.js';
 
 import {
-  openTelegramPairing, resetTelegramPairing, generateTelegramCode,
+  openTelegramPairing, resetTelegramPairing, generateTelegramCode, loadTelegramBotInfo,
 } from './telegram.js';
 
 import {
@@ -103,9 +98,7 @@ import {
 
 // Chat & TX
 window.appendMessage = appendMessage;
-window.sendMessage = sendMessage;
 window.handleChatResponse = handleChatResponse;
-window.autoProgressAfterTx = autoProgressAfterTx;
 window.showTransactionModal = showTransactionModal;
 window.showDelegatedConfirmation = showDelegatedConfirmation;
 window.confirmDelegatedExecution = confirmDelegatedExecution;
@@ -117,6 +110,7 @@ window.showManualTxCard = showManualTxCard;
 window.signManualTxCard = signManualTxCard;
 window.pollPendingTx = pollPendingTx;
 window.confirmTransaction = confirmTransaction;
+window.restoreConversations = restoreConversations;
 
 // Wallet
 window.openWalletPicker = openWalletPicker;
@@ -132,6 +126,7 @@ window.closeModal = closeModal;
 window.openSettings = openSettings;
 window.toggleAiSettings = toggleAiSettings;
 window.onAiProviderChange = onAiProviderChange;
+window.onInferenceLimitChange = onInferenceLimitChange;
 window.toggleTestnet = toggleTestnet;
 window.applyTestnetState = applyTestnetState;
 window.onSlippageChange = onSlippageChange;
@@ -142,7 +137,6 @@ window.onNavShieldThresholdChange = onNavShieldThresholdChange;
 window.resetNavShieldThreshold = resetNavShieldThreshold;
 window.disableNavShieldThreshold = disableNavShieldThreshold;
 window.restoreTradeSettings = restoreTradeSettings;
-window.updateChainDisplay = updateChainDisplay;
 
 // Vault
 window.toggleSavedVaults = toggleSavedVaults;
@@ -173,20 +167,13 @@ window.generateTelegramCode = generateTelegramCode;
 window.openDeployPoolModal = openDeployPoolModal;
 window.deploySmartPool = deploySmartPool;
 
-// Direct tools
-window.parseDirectToolCall = parseDirectToolCall;
-window.invokeDirectTool = invokeDirectTool;
-window.closeGmxPosition = closeGmxPosition;
-window.modifyGmxSize = modifyGmxSize;
-window.modifyGmxCollateral = modifyGmxCollateral;
-window.refreshGmxPositions = refreshGmxPositions;
-
 // ── Event Listeners ───────────────────────────────────────────────────
 
 // Send button
 
 // Input: auto-resize + Enter to send
 inputEl.addEventListener('input', () => {
+  updateSendAvailability();
   inputEl.style.height = 'auto';
   inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px';
 });
@@ -194,7 +181,7 @@ inputEl.addEventListener('input', () => {
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    sendMessage();
+    window.sendMessage();
     return;
   }
   // Command history (up/down arrow)
@@ -234,10 +221,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // best-effort: the app works fine when this fails or returns nothing.
   fetchChainDetails();
 
+  loadTelegramBotInfo();
+
   // Restore persisted settings
   loadAiSettings();
-  restoreTradeSettings();
-  updateChainDisplay();
+  document.addEventListener('rigoblock:settings-ready', restoreTradeSettings, { once: true });
 
   // Auth
   restoreCachedAuth();
@@ -251,11 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
   syncExecutionMode();
 
   // Chat history
-  const didRestore = restoreChat();
-  if (!didRestore) {
-    // First-load greeting
-    appendMessage('system', 'Connect your wallet, enter a vault address, and describe a swap.');
-  }
+  restoreConversations();
 
   // Start strategy poller if vault is set
   const vault = vaultInput.value.trim();

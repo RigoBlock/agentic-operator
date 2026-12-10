@@ -37,7 +37,6 @@ export async function handle_get_vault_info(
       `**${info.name}** (${info.symbol}) on ${chainLabel}`,
       `Supply: ${supplyFormatted} | Price: ${unitaryFormatted} | Total value: ${totalValueFormatted}`,
     ].join("\n"),
-    selfContained: true,
   };
 
 }
@@ -58,7 +57,7 @@ export async function handle_get_token_balance(
     tokenAddress as Address,
   );
   const formatted = Number(balance) / 10 ** decimals;
-  return { message: `Vault holds ${formatted.toFixed(6)} ${symbol}`, selfContained: true };
+  return { message: `Vault holds ${formatted.toFixed(6)} ${symbol}` };
 
 }
 

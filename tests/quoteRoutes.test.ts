@@ -75,9 +75,19 @@ describe("POST /api/quote/uniswap", () => {
       mockEnv(),
     );
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(402);
     const body = (await res.json()) as any;
-    expect(body.error).toContain("Authentication required");
+    expect(body.error).toContain("Payment required");
+  });
+
+  it("rejects browser-verified callers without payment", async () => {
+    const app = createApp();
+    const res = await app.request("/api/quote/uniswap", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-operator-auth-verified": "true" },
+      body: JSON.stringify({ type: "EXACT_INPUT", amount: "1000" }),
+    }, mockEnv());
+    expect(res.status).toBe(402);
   });
 
   it("forwards body verbatim to Uniswap Trading API when x402-paid", async () => {
@@ -288,9 +298,17 @@ describe("GET /api/quote/0x", () => {
       mockEnv(),
     );
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(402);
     const body = (await res.json()) as any;
-    expect(body.error).toContain("Authentication required");
+    expect(body.error).toContain("Payment required");
+  });
+
+  it("rejects browser-verified callers without payment on 0x", async () => {
+    const app = createApp();
+    const res = await app.request("/api/quote/0x?sellToken=ETH&buyToken=USDC&sellAmount=1000", {
+      headers: { "x-test-operator-auth-verified": "true" },
+    }, mockEnv());
+    expect(res.status).toBe(402);
   });
 
   it("forwards query params verbatim to 0x API when x402-paid", async () => {

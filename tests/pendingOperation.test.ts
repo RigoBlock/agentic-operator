@@ -4,6 +4,7 @@ import {
   consumePendingSimulation,
   storePendingSimulation,
 } from "../src/services/execution.js";
+import { cancelPendingOperation } from "../src/services/pendingOperation.js";
 import type { Env, UnsignedTransaction } from "../src/types.js";
 
 const OPERATOR = "0x1111111111111111111111111111111111111111";
@@ -73,6 +74,17 @@ describe("atomic stored-operation lifecycle", () => {
     expect(pending.records.has(operationId)).toBe(true);
     expect(await consumePendingSimulation(env, operationId)).not.toBeNull();
     expect(pending.records.has(operationId)).toBe(false);
+  });
+
+  it("deletes a cancelled operation so it can no longer be consumed", async () => {
+    const pending = createMockPendingOperationNamespace();
+    const env = { KV: {} as KVNamespace, PENDING_OPERATIONS: pending.namespace as any } as Env;
+    const operationId = await storePendingSimulation(env, VAULT, "reply", [transaction()], OPERATOR);
+
+    await cancelPendingOperation(env, operationId);
+
+    expect(pending.records.has(operationId)).toBe(false);
+    expect(await consumePendingSimulation(env, operationId)).toBeNull();
   });
 
   it("keeps two prepared operation IDs independent", async () => {

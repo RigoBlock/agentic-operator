@@ -15,7 +15,8 @@
  * the operator to top up; the call then retries automatically.
  */
 
-import { apiHeaders } from './state.js';
+import { apiHeaders, authSignature, clearSessionToken, connectedAddress, getSessionToken } from './state.js';
+import { ensureOperatorSession } from './session.js';
 
 /** Thrown when a call cannot be paid (top-up declined/cancelled, billing down). */
 export class X402PaymentError extends Error {
@@ -54,13 +55,18 @@ const LOW_BALANCE_USDC = 0.5;
 // skip the predictable 402 round-trip when we already know the deposit is empty.
 let cachedBalanceUSDC = null;
 export function noteBalance(balanceUSDC) {
-  if (balanceUSDC !== undefined && balanceUSDC !== null) cachedBalanceUSDC = Number(balanceUSDC);
+  if (balanceUSDC !== undefined && balanceUSDC !== null) {
+    cachedBalanceUSDC = Number(balanceUSDC);
+    window.dispatchEvent(new CustomEvent('rigoblock:billing-balance', { detail: { balanceUSDC: cachedBalanceUSDC } }));
+  }
 }
 
 /** Fresh balance straight from the billing status endpoint. */
 export async function refreshBillingCache() {
+  if (!connectedAddress || (!getSessionToken() && !authSignature)) return null;
   try {
     const res = await fetch('/api/billing/status', { headers: apiHeaders() });
+    if (res.status === 401) clearSessionToken();
     if (res.ok) {
       const data = await res.json();
       noteBalance(data.balanceUSDC);
@@ -96,6 +102,7 @@ function maxCostForPath(path) {
 }
 
 export async function fetchWithPayment(url, options = {}) {
+  await ensureOperatorSession();
   const u = new URL(url, location.origin);
   const method = options.method || 'GET';
   const path = u.pathname + u.search;

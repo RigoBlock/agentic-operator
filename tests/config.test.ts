@@ -186,6 +186,10 @@ describe("TOKEN_MAP", () => {
     expect(TOKEN_MAP[1]?.GRG).toBe("0x4FbB350052Bca5417566f188eB2EBCE5b19BC964");
   });
 
+  it("has the verified GRG contract on Base", () => {
+    expect(TOKEN_MAP[8453]?.GRG).toBe("0x09188484e1ab980daef53a9755241d759c5b7d60");
+  });
+
   it("has USDC on Arbitrum", () => {
     expect(TOKEN_MAP[42161]?.USDC).toBe("0xaf88d065e77c8cC2239327C5EDb3A432268e5831");
   });

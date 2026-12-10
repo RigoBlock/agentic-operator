@@ -1,7 +1,7 @@
 import { createGmxSdk } from "../src/services/gmxSdk.js";
 
 async function main() {
-  const sdk = createGmxSdk();
+  const sdk = await createGmxSdk();
   const { marketsInfoData, tokensData } = await sdk.markets.getMarketsInfo();
   for (const [addr, m] of Object.entries(marketsInfoData ?? {})) {
     if (addr.toLowerCase() === "0x47c031236e19d024b42f8AE6780E44A573170703".toLowerCase() ||

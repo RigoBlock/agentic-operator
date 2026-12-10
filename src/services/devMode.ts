@@ -19,6 +19,7 @@
 
 import type { Env } from "../types.js";
 import { getEnv } from "./envContext.js";
+import { getMissingConfig, REQUIRED_DEPLOYMENT_CONFIG } from "./requiredConfig.js";
 
 export const DEV_ESCAPE_HATCHES = [
   "TELEGRAM_ALLOW_UNAUTHENTICATED_WEBHOOK",
@@ -26,6 +27,8 @@ export const DEV_ESCAPE_HATCHES = [
 ] as const;
 
 export type DevEscapeHatch = (typeof DEV_ESCAPE_HATCHES)[number];
+
+export { REQUIRED_DEPLOYMENT_CONFIG } from "./requiredConfig.js";
 
 /** True only when the deployment is explicitly marked as local development. */
 export function isDevelopment(env?: Env): boolean {
@@ -63,6 +66,11 @@ export function isDevEscapeHatchEnabled(
  * Returns null when the configuration is consistent.
  */
 export function validateEnvironmentConfig(env: Env): string | null {
+  const missing = getMissingConfig(env, REQUIRED_DEPLOYMENT_CONFIG);
+  if (missing.length > 0) {
+    return `Missing required deployment configuration: ${missing.join(", ")}. ` +
+      "Set every listed variable/binding before serving requests.";
+  }
   if (env.APP_ENV === "development") {
     const active = DEV_ESCAPE_HATCHES.filter((f) => env[f] === "1");
     if (active.length > 0) {

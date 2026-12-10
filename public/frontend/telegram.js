@@ -3,6 +3,21 @@ import {
   currentChainId, authSignature, authTimestamp, getSessionToken, captureSessionToken,
 } from './state.js';
 
+let botUsername = 'RigoVibeBot';
+
+async function loadTelegramBotInfo() {
+  try {
+    const response = await fetch('/api/telegram/bot-info', { headers: apiHeaders() });
+    const data = await response.json();
+    if (!data.username) return;
+    botUsername = data.username;
+    document.querySelectorAll('#telegram-panel a, #telegram-bot-url').forEach((link) => {
+      link.href = data.url;
+      link.textContent = link.id === 'telegram-bot-url' ? 'Open in Telegram →' : `@${botUsername}`;
+    });
+  } catch { /* Keep the production default when bot info is unavailable. */ }
+}
+
 function openTelegramPairing() {
   if (!connectedAddress) {
     window.appendMessage('system', 'Connect your wallet first.');
@@ -50,6 +65,7 @@ async function resetTelegramPairing() {
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     window.appendMessage('system', data.message || 'Telegram pairing reset.');
+    await window.refreshDelegationStatus?.();
   } catch (err) {
     window.appendMessage('system', 'Reset failed: ' + err.message);
   }
@@ -109,7 +125,7 @@ async function generateTelegramCode() {
 
     // Build deep link — clicking opens the bot and auto-pairs
     const botUrl = document.getElementById('telegram-bot-url');
-    botUrl.href = `https://t.me/RigoVibeBot?start=${data.code}`;
+    botUrl.href = `https://t.me/${botUsername}?start=${data.code}`;
     botLinkEl.style.display = '';
     statusEl.innerHTML = '<span style="color: var(--success);">Code generated! Click the button to open Telegram and pair automatically.</span>';
   } catch (err) {
@@ -121,4 +137,4 @@ async function generateTelegramCode() {
   }
 }
 
-export { openTelegramPairing, resetTelegramPairing, generateTelegramCode };
+export { openTelegramPairing, resetTelegramPairing, generateTelegramCode, loadTelegramBotInfo };

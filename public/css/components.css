@@ -60,6 +60,11 @@
       background: rgba(35,134,54,0.1); color: var(--success);
       border-color: rgba(35,134,54,0.2);
     }
+    #billing-balance.warning { color: var(--warn); }
+    .chain-chip.unavailable {
+      background: rgba(170, 119, 0, 0.08); color: var(--warn);
+      border-color: rgba(170, 119, 0, 0.2);
+    }
     .chain-chip .cc-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
     /* Chain checkbox grid in delegation modal */
     .chain-checkbox-grid {
@@ -351,3 +356,11 @@
     }
 
     .wallet-divider {
+
+.nav-shield-label, .nav-shield-label > span {
+  display: flex !important; flex-direction: row !important; align-items: center !important; gap: 4px;
+}
+.nav-shield-label button {
+  display: inline-grid !important; place-items: center !important;
+  width: 20px !important; height: 20px !important; min-height: 20px !important; padding: 0 !important;
+}

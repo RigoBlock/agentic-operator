@@ -19,17 +19,17 @@ billed by actual processing cost; quote/tool endpoints use `exact` pricing.
 | `/api/chat` | POST | up to $0.20 | Natural-language operation, billed by usage |
 | `/api/delegation/execute` | POST | $0.002706 | Execute a reviewed stored operation; no LLM or rebuild |
 
-Chat charges cover the whole HTTP request, not each internal tool call. A no-LLM fast path
-uses the selected tool's fixed price; an LLM request uses reported token usage, with the
-character-based estimate only when the provider omits usage. Direct tool prices are selected
-from `toolName` (special prices include quote $0.0020, oracle $0.0023, deployment $0.0026).
-Every registered base/skill tool has a unique price in one-micro-USDC increments, while
-unregistered future tools use the fallback. One chat request may still call several tools,
-so use `toolCalls` for the execution sequence and `PAYMENT-RESPONSE` for settlement telemetry.
-The $0.003 chat floor covers the minimum LLM-backed request overhead; deterministic no-LLM
-fast paths avoid that floor and use their tool's fixed price. Stored-operation execution has
-its own independent $0.002706 tariff—it does not reuse the preparation tool's price or the
-LLM floor. The dedicated endpoint is `/api/delegation/execute`; legacy `/api/chat`
+Chat charges cover the whole HTTP request, not each internal tool call. Think requests use
+reported token usage; requests without provider usage fail rather than guessing a character-based price.
+Direct tool prices are selected from `toolName` (special prices include quote $0.0020,
+oracle $0.0023, deployment $0.0026). Every registered base/skill tool has a unique price in
+one-micro-USDC increments, while unregistered future tools use the fallback. One chat request
+may still call several tools, so use `toolCalls` for the execution sequence and
+`PAYMENT-RESPONSE` for settlement telemetry. LLM-backed chat adds a $0.001 base request
+fee to reported token usage with a 10% markup, capped at $0.20; tool-only requests keep
+their exact tool price. Stored-operation execution has its own independent $0.002706
+tariff—it does not reuse the preparation tool's price or inference usage. The dedicated endpoint
+is `/api/delegation/execute`; legacy `/api/chat`
 `operationId` confirmations use that same execution tariff. Chain `8453` in the x402
 configuration refers to Base, the USDC payment network—not the vault transaction chain.
 Stored operations retain and execute on their own prepared `chainId` on any supported chain.
@@ -81,7 +81,10 @@ The zero vault address means "no vault yet" and enables pool deployment without 
 ownership check. Never ownership-check the zero address.
 
 Optional chat overrides: `aiApiKey`, `aiModel`, `aiBaseUrl`. Provider priority is the
-user-supplied key, Workers AI binding, then server OpenAI fallback.
+user-supplied key, Workers AI binding, then server OpenAI fallback. When `aiApiKey` is
+present, inference is billed by the caller's own provider and Rigoblock does not add an
+inference charge or reserve the 24-hour inference budget. Deterministic tool execution
+retains its exact x402 price on every chat path; this is not a payment bypass.
 
 ### Sessions
 
@@ -97,19 +100,43 @@ user-supplied key, Workers AI binding, then server OpenAI fallback.
 
 Frontend storage keys are `rigoblock_device_id` and `rigoblock_session_<address>`.
 `apiHeaders()` sends the device/session headers and captures rotated session tokens.
+Browser chat uses Think's native `/agents/rigoblock-agent/chat:<id>` WebSocket channel.
+The Worker authenticates the session and checks conversation ownership before routing;
+Think owns streaming, reconnection, recovery, and transcripts. Browser turns use the same
+prefunded-wallet verification and post-turn actual-cost settlement as Telegram.
 
 ### Telegram
 
 Pairing codes are single-use, 6 characters, and expire after 5 minutes. Five failed
-attempts lock a Telegram user for 15 minutes. Webhooks authenticate with the webhook
-secret and Telegram `from.id`.
+attempts lock a Telegram user for 15 minutes. Pairing records persist until the operator
+resets them. Webhooks authenticate with the webhook secret and Telegram `from.id`.
+One bot has one webhook URL, so production
+and Preview cannot consume updates concurrently with the same bot; use a separate Preview bot.
 
-The webhook transport is public, but Telegram chat, direct tool chips, and execution
-confirmations are not payment-exempt. `services/telegramBilling.ts` signs from the paired
-operator's prefunded billing wallet, verifies before work, and settles afterward. Missing
-funds or verification failure blocks the request. Execution buttons remain the final
-confirmation boundary. Telegram pairings created before auth v3 are rejected and must be
-re-established, so the session upgrade cannot leave a previously linked attacker connected.
+Think Messengers owns normal Telegram webhook handling, per-thread conversations,
+streaming, and delivery. Dynamic sub-agent bootstrap requires the actual `RigoblockThink`
+class export and DO namespace; the legacy `RigoblockAgent` namespace remains for existing
+browser conversations. `TELEGRAM_WEBHOOK_URL` is the environment-specific custom-domain
+webhook; pairing and cron use that same value. The zone security rule must allow POST
+to `/messengers/telegram/webhook` on that hostname.
+Each private Telegram thread has an isolated messenger sub-agent and transcript under
+the root `telegram-v2` agent. Think's native `conversation(event)` resolver loads the
+pairing and stores the active vault configuration in that exact sub-agent; turn setup
+does not depend on `ctx.messenger` or `getMessengerContext()`. `/start CODE` and
+`/pair CODE` perform deterministic, persistence-checked vault pairing; plain `/start`
+reports the actual KV-backed status
+without inference. Reset deletes that thread's sub-agent through the root agent. The
+webhook transport is public, but Telegram chat and
+execution confirmations are not payment-exempt. Think preflights the paired operator's
+prefunded billing wallet, then signs, verifies, and settles actual usage through the same
+x402 resource server after the turn. Resetting Telegram through Settings clears the pairing and
+Think messenger history, allowing a fresh pair without using BotFather. Prepared delegated
+transactions use the same stored operation and executor on web and Telegram. A small
+Telegram adapter renders Execute/Cancel and consumes that exact operation on callback;
+ordinary Telegram chat remains entirely Think-owned. Missing funds or verification
+failure blocks the request. Stored-operation confirmation
+remains the final execution boundary. Telegram pairings created before auth v3 are rejected
+and must be re-established, so the session upgrade cannot leave a previously linked attacker connected.
 
 ## Safety guarantees
 
@@ -148,7 +175,9 @@ and append `priceFeedExists`, `deltaBps`, and `oracleAmount`. The 0x route accep
 ### Tool catalog and invocation
 
 `GET /api/tools` returns names, descriptions, JSON schemas, categories, auth requirements,
-read-only flags, and prices. Invoke with:
+read-only flags, and prices. Tool failures return the sanitized `message` plus a machine-readable
+`code` and an appropriate HTTP status. Think receives that same normalized error object so it can
+explain the failure without custom per-provider wording. Invoke with:
 
 ```json
 {
@@ -167,7 +196,13 @@ read-only flags, and prices. Invoke with:
 
 `POST /api/chat` accepts `messages`, `chainId`, optional vault/operator/auth fields, and
 execution settings. It returns `reply`, optional `transaction`/`transactions`,
-`operationId`, and execution results after broadcast.
+`operationId`, and execution results after broadcast. Optional `conversationId` selects a
+persistent Think conversation; omit it for an ephemeral request-scoped agent. Paid turns
+settle actual token usage after completion. Browser streaming uses Think's native WebSocket
+channel rather than a custom SSE protocol. `inferenceDailyLimitUsd` can set a
+rolling 24-hour limit for a verified operator, shared with Telegram turns. The default
+limit is 10 USDC when no operator-specific value is stored. Conversation
+management endpoints live under `/api/conversations` and require operator authentication.
 
 ## Composability and code discipline
 
@@ -265,3 +300,27 @@ limit/market orders, and cancellation.
   add server-held keys.
 - Non-Alchemy RPC transports use `retryCount: 0`; `instrumentedFetch` attaches a no-op
   rejection handler so abandoned timed-out fetches cannot kill a Worker isolate.
+
+
+## Deployment environments
+
+Production remains at `https://trader.rigoblock.com`. Staging is the `trader`
+Preview of the same `agentic-operator` Worker, available at
+`https://trader.staging.rigoblock.com` after `yarn deploy:staging`. It uses a
+separate KV namespace, Durable Object storage, secrets, and `PUBLIC_ORIGIN`,
+not a second Worker. Staging enforces the same real x402 payments and
+transaction safety checks; it is not a free-payment environment. Its cron
+trigger is disabled to prevent duplicate live strategies.
+
+Required secrets, bindings, `PUBLIC_ORIGIN`, and `TELEGRAM_WEBHOOK_URL` are validated
+before every route. Missing or blank values return a visible `503` naming the absent
+configuration; Preview never silently falls back to production secrets or origin. Both
+URLs are explicit in `[vars]` and `[previews.vars]`.
+
+The Worker uses partial bundling for startup CPU safety: `build.command`
+prebundles the GMX SDK as `src/services/gmxSdkRuntime.js`, attached as an
+additional ES module and loaded only for GMX operations. Keep it out of the main
+startup bundle; do not remove the additional-module rule or its require shim.
+
+See the staging and integrated-service checklist in `README.md` before deploying
+or enabling Telegram, gas sponsorship, or scheduled transactions.

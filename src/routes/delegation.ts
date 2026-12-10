@@ -13,6 +13,7 @@
  *   POST /api/delegation/revoke   → Prepare revocation (returns unsigned revoke tx + clears KV)
  *   GET  /api/delegation/status   → Check delegation status (KV + on-chain)
  *   GET  /api/delegation/balance  → Check agent wallet ETH balance
+ *   DELETE /api/delegation/operation/:id → Cancel a stored operation
  */
 
 import { Hono } from "hono";
@@ -31,12 +32,15 @@ import {
   getChainDelegatee,
   prepareRevocation,
 } from "../services/delegation.js";
-import { getAgentWalletInfo, syncAgentWallet, deleteAgentWallet } from "../services/agentWallet.js";
+import { getAgentWalletInfo, syncAgentWallet, createAgentWallet, deleteAgentWallet } from "../services/agentWallet.js";
 import { SUPPORTED_CHAINS } from "../config.js";
 import { checkAgentBalance, checkPendingTxStatus, executeStoredSimulation, formatOutcomesMarkdown } from "../services/execution.js";
 import { ExecutionError } from "../services/executionError.js";
 import { sanitizeError } from "../config.js";
 import { getTelegramUser, getTelegramUserIdByAddress } from "../services/telegramPairing.js";
+import { TELEGRAM_AGENT_NAME } from "../services/telegram.js";
+import { getAgentByName } from "agents";
+import { cancelPendingOperation } from "../services/pendingOperation.js";
 import type { Address, Hex } from "viem";
 
 const delegation = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -296,14 +300,32 @@ delegation.get("/status", async (c) => {
     return c.json({ error: "vaultAddress query param required" }, 400);
   }
 
-  const config = await getDelegationConfig(c.env.KV, vaultAddress);
+  let config = await getDelegationConfig(c.env.KV, vaultAddress);
+  const operatorAuth = c.get("operatorAuth");
+  let isOwner = false;
+  if (operatorAuth?.address) {
+    try {
+      await verifyOperatorOwnership({
+        operatorAddress: operatorAuth.address,
+        vaultAddress: vaultAddress as Address,
+        preferredChainId: chainId || 1,
+      });
+      isOwner = true;
+    } catch {
+      // Anonymous/non-owner callers receive only public delegation state.
+    }
+  }
 
   // When verify=true OR allChains=true, sync the agent wallet address with CDP
-  // to detect credential rotation early.
+  // to detect credential rotation early. An authenticated owner can also restore
+  // the deterministic mapping in an empty Preview KV without copying production state.
   const needSync = verifyOnChain || allChains;
-  const syncResult = needSync
+  let syncResult = needSync
     ? await syncAgentWallet(c.env.KV, vaultAddress, c.env)
     : await getAgentWalletInfo(c.env.KV, vaultAddress);
+  if (!syncResult && isOwner && needSync) {
+    syncResult = await createAgentWallet(c.env.KV, vaultAddress, c.env);
+  }
 
   const walletInfo = syncResult
     ? { address: syncResult.address, delegatedChains: syncResult.delegatedChains }
@@ -313,8 +335,7 @@ delegation.get("/status", async (c) => {
     ? (syncResult as any).previousAddress as Address | undefined
     : undefined;
 
-  const activeChains = config ? getActiveChains(config) : [];
-  const chainDelegation = chainId ? config?.chains?.[String(chainId)] : undefined;
+  let chainDelegation = chainId ? config?.chains?.[String(chainId)] : undefined;
 
   // Optional on-chain verification for the requested chain.
   // On HyperEVM the check runs against the sca address (the primary delegatee),
@@ -334,8 +355,29 @@ delegation.get("/status", async (c) => {
     }
   }
 
+  if (isOwner && walletInfo && onChainStatus?.delegatedSelectors.length && (!config?.enabled || !chainDelegation)) {
+    await confirmDelegation(
+      c.env,
+      operatorAuth!.address as Address,
+      vaultAddress as Address,
+      walletInfo.address as Address,
+      chainId,
+      onChainStatus.delegatedSelectors,
+      chainDelegation?.delegateTxHash || `0x${"0".repeat(64)}`,
+    );
+    config = await getDelegationConfig(c.env.KV, vaultAddress);
+    chainDelegation = config?.chains?.[String(chainId)];
+  }
+  const activeChains = config ? getActiveChains(config) : [];
+
   // allChains=true: check EVERY supported mainnet chain in parallel
-  let allChainsStatus: Record<string, { delegatedCount: number; missingCount: number; allDelegated: boolean }> | null = null;
+  let allChainsStatus: Record<string, {
+    delegatedCount: number;
+    missingCount: number;
+    allDelegated: boolean;
+    unavailable?: boolean;
+    error?: string;
+  }> | null = null;
   if (allChains && walletInfo?.address && vaultAddress) {
     const mainnetChainIds = SUPPORTED_CHAINS.map((c) => c.id);
     const results = await Promise.allSettled(
@@ -355,10 +397,19 @@ delegation.get("/status", async (c) => {
       }),
     );
     allChainsStatus = {};
-    for (const r of results) {
+    for (const [index, r] of results.entries()) {
       if (r.status === "fulfilled") {
         const { chainId: cid, delegatedCount, missingCount, allDelegated } = r.value;
         allChainsStatus[String(cid)] = { delegatedCount, missingCount, allDelegated };
+      } else {
+        const cid = mainnetChainIds[index];
+        allChainsStatus[String(cid)] = {
+          delegatedCount: 0,
+          missingCount: 0,
+          allDelegated: false,
+          unavailable: true,
+          error: sanitizeError(r.reason instanceof Error ? r.reason.message : String(r.reason)),
+        };
       }
     }
   }
@@ -386,21 +437,15 @@ delegation.get("/status", async (c) => {
   // authenticates operators through the pairing-code flow in
   // services/telegramPairing.ts.
   let telegramPaired = false;
-  let isOwner = false;
-  const operatorAuth = c.get("operatorAuth");
-  if (operatorAuth?.address) {
-    try {
-      await verifyOperatorOwnership({
-        operatorAddress: operatorAuth.address,
-        vaultAddress: vaultAddress as Address,
-        preferredChainId: chainId || 1,
-      });
-      isOwner = true;
-      const tgUserId = await getTelegramUserIdByAddress(c.env.KV, operatorAuth.address);
-      telegramPaired = !!tgUserId;
-    } catch {
-      // Not the vault owner (or ownership check failed) — stays false.
-    }
+  if (isOwner && operatorAuth?.address) {
+    const tgUserId = await getTelegramUserIdByAddress(c.env.KV, operatorAuth.address);
+    telegramPaired = !!tgUserId;
+  }
+
+  const delegatedChains = new Set<number>(walletInfo?.delegatedChains || []);
+  if (onChainStatus && onChainStatus.delegatedSelectors.length > 0) delegatedChains.add(chainId);
+  for (const [id, status] of Object.entries(allChainsStatus || {})) {
+    if (status.delegatedCount > 0) delegatedChains.add(Number(id));
   }
 
   // HyperEVM coherence: sponsored gas is enabled but the sma-b sponsored account
@@ -426,7 +471,7 @@ delegation.get("/status", async (c) => {
       ? (onChainStatus ? onChainStatus.delegatedSelectors.length > 0 : false)
       : undefined,
     isActiveInKV: chainId ? activeChains.includes(chainId) : undefined,
-    delegatedChains: walletInfo?.delegatedChains || [],
+    delegatedChains: [...delegatedChains].sort((a, b) => a - b),
     onChainStatus,
     chainDelegation: chainDelegation
       ? {
@@ -449,6 +494,29 @@ delegation.get("/status", async (c) => {
     walletChanged: walletChanged || false,
     previousAgentAddress: previousAgentAddress ?? null,
   });
+});
+
+delegation.delete("/operation/:id", async (c) => {
+  try {
+    const auth = c.get("operatorAuth");
+    if (!auth) return c.json({ error: "Authentication required" }, 401);
+    const vaultAddress = c.req.query("vaultAddress");
+    if (!vaultAddress) return c.json({ error: "vaultAddress query param required" }, 400);
+    const chainId = Number(c.req.query("chainId") || "1");
+    await verifyOperatorOwnership({
+      operatorAddress: auth.address,
+      vaultAddress,
+      preferredChainId: chainId,
+    });
+    await cancelPendingOperation(c.env, c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return c.json({ error: err.message }, err.status as 401 | 403);
+    }
+    console.error("[delegation/operation] Cancellation error:", err);
+    return c.json({ error: sanitizeError(err instanceof Error ? err.message : "Internal error") }, 500);
+  }
 });
 
 /**
@@ -679,6 +747,11 @@ delegation.post("/telegram-reset", async (c) => {
     const userId = await getTelegramUserIdByAddress(c.env.KV, addr);
     if (!userId) {
       return c.json({ ok: true, message: "No Telegram pairing found for this address." });
+    }
+
+    if (c.env.RIGOBLOCK_AGENT) {
+      const agent = await getAgentByName(c.env.RIGOBLOCK_AGENT, TELEGRAM_AGENT_NAME);
+      await agent.resetTelegramThread(userId);
     }
 
     const user = await getTelegramUser(c.env.KV, userId);

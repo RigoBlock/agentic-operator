@@ -149,18 +149,7 @@ async function pollManualTxReceipt(txHash, tx, statusEl) {
             ? `✓ Transaction confirmed · ${explorerLink}`
             : `✗ Transaction reverted · ${explorerLink}`;
         }
-        if (success) {
-          // Refresh delegation status (handles chat-based delegation setup)
-          window.refreshDelegationStatus();
-          // Auto-progress to next strategy step.
-          // NOTE: for non-swap txs (bridges, delegation, etc.), pass null rather than
-          // tx.description — bridge descriptions contain receive amounts (e.g.
-          // "receive ~39.827602 USDT") that the LLM would incorrectly use as swap inputs.
-          const desc = meta
-            ? `${meta.sellAmount} ${meta.sellToken} → ${meta.buyAmount} ${meta.buyToken}`
-            : null;
-          setTimeout(() => window.autoProgressAfterTx(desc), 2000);
-        }
+        if (success) window.refreshDelegationStatus();
         return;
       }
     } catch (e) { /* retry */ }
@@ -262,12 +251,6 @@ async function pollPendingTx(r, swapMeta, statusEl) {
           showTxReceiptCard({ ...r, ...data, confirmed: true }, swapMeta);
         } else {
           showTxReceiptCard({ ...r, ...data, reverted: true }, swapMeta);
-        }
-        if (confirmed) {
-          const desc = swapMeta
-            ? `${swapMeta.sellAmount} ${swapMeta.sellToken} → ${swapMeta.buyAmount} ${swapMeta.buyToken}`
-            : 'transaction';
-          setTimeout(() => window.autoProgressAfterTx(desc), 2000);
         }
         fetchAgentBalance(vaultInput.value.trim());
       }

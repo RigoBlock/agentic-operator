@@ -4,7 +4,8 @@
  * Covers the KV-backed pairing flow: code generation, verification,
  * reverse lookup, and delegation status integration.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { createValidTestEnv } from "./testEnv.js";
 
 import {
   generatePairCode,
@@ -12,8 +13,6 @@ import {
   verifyPairingCode,
   getTelegramUser,
   getTelegramUserIdByAddress,
-  unlinkVault,
-  switchActiveVault,
 } from "../src/services/telegramPairing.js";
 
 function createMockKV(): KVNamespace {
@@ -133,6 +132,30 @@ describe("Telegram pairing flow", () => {
     expect(raw).toBeNull();
   });
 
+  it("keeps pairing records until the operator resets them", async () => {
+    const code = await createPairingCode(kv, OP, VAULT, "MyPool", CHAIN_ID);
+    await verifyPairingCode(kv, code, 123456);
+    const put = vi.spyOn(kv, "put");
+    expect(await getTelegramUser(kv, 123456)).not.toBeNull();
+    expect(put).not.toHaveBeenCalledWith(
+      "tg-user:123456",
+      expect.any(String),
+      { expirationTtl: expect.any(Number) },
+    );
+  });
+
+  it("does not report success when the pairing record was not persisted", async () => {
+    const failingKv = {
+      ...kv,
+      put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
+        if (key === "tg-user:123456") return;
+        return kv.put(key, value, options);
+      },
+    } as unknown as KVNamespace;
+    const code = await createPairingCode(failingKv, OP, VAULT, "MyPool", CHAIN_ID);
+    await expect(verifyPairingCode(failingKv, code, 123456)).rejects.toThrow("could not be persisted");
+  });
+
   it("verifyPairingCode updates existing user with new vault", async () => {
     const code1 = await createPairingCode(kv, OP, VAULT, "PoolA", CHAIN_ID);
     await verifyPairingCode(kv, code1, 123456);
@@ -145,36 +168,6 @@ describe("Telegram pairing flow", () => {
     expect(result.user!.activeVaultIndex).toBe(1);
   });
 
-  it("unlinkVault removes vault and adjusts active index", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "PoolA", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const removed = await unlinkVault(kv, 123456, VAULT);
-    expect(removed).toBe(true);
-
-    const user = await getTelegramUser(kv, 123456);
-    expect(user!.vaults).toHaveLength(0);
-  });
-
-  it("switchActiveVault changes active vault by name or address", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "AlphaPool", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const switched = await switchActiveVault(kv, 123456, "Alpha");
-    expect(switched).not.toBeNull();
-    expect(switched!.name).toBe("AlphaPool");
-
-    const user = await getTelegramUser(kv, 123456);
-    expect(user!.activeVaultIndex).toBe(0);
-  });
-
-  it("switchActiveVault returns null for unknown vault", async () => {
-    const code = await createPairingCode(kv, OP, VAULT, "AlphaPool", CHAIN_ID);
-    await verifyPairingCode(kv, code, 123456);
-
-    const switched = await switchActiveVault(kv, 123456, "Beta");
-    expect(switched).toBeNull();
-  });
 });
 
 describe("Delegation status telegramPaired field", () => {
@@ -183,10 +176,7 @@ describe("Delegation status telegramPaired field", () => {
     async () => {
       const { app, env } = await import("../src/index.js").then((m) => ({
         app: m.app,
-        env: {
-          KV: createMockKV(),
-          ALCHEMY_API_KEY: "test",
-        } as any,
+        env: createValidTestEnv({ KV: createMockKV() }),
       }));
 
       // Before pairing: telegramPaired should be false
@@ -199,6 +189,6 @@ describe("Delegation status telegramPaired field", () => {
       const dataBefore = (await resBefore.json()) as { telegramPaired: boolean };
       expect(dataBefore.telegramPaired).toBe(false);
     },
-    20_000,
+    60_000,
   );
 });

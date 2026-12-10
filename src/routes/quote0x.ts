@@ -13,7 +13,7 @@
  * The caller receives the exact same response they would from 0x, plus
  * three extra fields. No parameters are stripped or modified.
  *
- * Auth: x402 payment OR authenticated browser session.
+ * Auth: x402 payment is required. Operator authentication does not grant free access.
  */
 
 import { Hono } from "hono";
@@ -34,9 +34,8 @@ function getHeaders(env: Env): Record<string, string> {
 export const quote0x = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 quote0x.get("/", async (c) => {
-  // Auth gate — skip when request was paid via x402 (agent access)
-  if (!c.get("x402Paid") && !c.get("operatorAuthVerified")) {
-    return c.json({ error: "Authentication required. Use x402 payment or provide X-Operator-Address, X-Auth-Signature, and X-Auth-Timestamp headers." }, 401);
+  if (!c.get("x402Paid")) {
+    return c.json({ error: "Payment required" }, 402);
   }
 
   // Build upstream URL — pass query params verbatim, no stripping

@@ -14,7 +14,14 @@ import { appendMessage } from './chat-ui.js';
 const AI_SETTINGS_KEY = 'rigoblock_ai_settings';
 let aiSettings = loadAiSettings();
 
+const DEFAULT_SERVER_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 const AI_MODELS = {
+  server: [
+    { id: DEFAULT_SERVER_MODEL, name: 'DeepSeek V4.1 Flash (Cloudflare AI)' },
+    { id: '@cf/openai/gpt-oss-20b', name: 'GPT OSS 20B (Cloudflare AI)' },
+    { id: '@cf/zai-org/glm-4.7-flash', name: 'GLM 4.7 Flash (Cloudflare AI)' },
+    { id: 'moonshotai/kimi-k3.1-pro-highspeed', name: 'Kimi K3.1 Pro Highspeed (Cloudflare AI)' },
+  ],
   openrouter: [
     { id: 'anthropic/claude-opus-4', name: 'Claude Opus 4 (best reasoning)' },
     { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4 (recommended)' },
@@ -50,16 +57,34 @@ function loadAiSettings() {
 function saveAiSettings() {
   localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
 }
+function getAiSettings() {
+  return { ...aiSettings };
+}
+function setAiSetting(key, value) {
+  aiSettings[key] = value;
+  saveAiSettings();
+}
 function openSettings() {
   const modal = document.getElementById('settings-modal');
   modal.classList.toggle('visible');
+  const error = document.getElementById('settings-error');
+  if (error) error.hidden = true;
+  window.refreshDelegationStatus?.();
+}
+
+function showSettingsError(message) {
+  const error = document.getElementById('settings-error');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
 }
 function toggleAiSettings() { openSettings(); }
-function onAiProviderChange() {
-  const provider = document.getElementById('ai-provider').value;
+function onAiProviderChange(providerOverride) {
+  const provider = providerOverride || document.getElementById('ai-provider').value;
   aiSettings.provider = provider;
   const showCustom = provider !== 'server';
-  // Routing mode removed -- Kimi K3.1 Pro Highspeed is the fixed default
+  // Cloudflare-hosted inference uses the selected catalog model.
   document.getElementById('ai-key-row').style.display = showCustom ? '' : 'none';
   document.getElementById('ai-model-row').style.display = showCustom ? '' : 'none';
   if (showCustom) {
@@ -82,7 +107,7 @@ function onAiProviderChange() {
   } else {
     aiSettings.apiKey = '';
     aiSettings.model = '';
-    document.getElementById('ai-status').textContent = 'Kimi K3.1 Pro Highspeed (Cloudflare AI) -- native reasoning + tool calling. Paid per call in USDC on Base (x402) from your deposit — fund it once, no per-call prompts.';
+    document.getElementById('ai-status').textContent = '';
   }
   saveAiSettings();
 }
@@ -98,11 +123,10 @@ const modelSel = document.getElementById('ai-model');
 if (modelSel) {
   modelSel.addEventListener('change', () => { aiSettings.model = modelSel.value; saveAiSettings(); });
 }
-// Routing mode removed -- Kimi K3.1 Pro Highspeed is the fixed default
 
 function getAiRequestParams() {
   if (aiSettings.provider === 'server') {
-    return {};
+    return { aiModel: aiSettings.model || DEFAULT_SERVER_MODEL };
   }
   if (!aiSettings.apiKey) return {};
   return {
@@ -110,6 +134,46 @@ function getAiRequestParams() {
     aiModel: aiSettings.model,
     aiBaseUrl: AI_BASE_URLS[aiSettings.provider],
   };
+}
+
+const INFERENCE_LIMIT_KEY = 'rigoblock_inference_daily_limit';
+
+function getInferenceDailyLimit() {
+  const stored = localStorage.getItem(INFERENCE_LIMIT_KEY);
+  if (stored === null || stored === '') return 10;
+  const value = Number(stored);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+async function onInferenceLimitChange() {
+  const input = document.getElementById('inference-daily-limit');
+  const previous = getInferenceDailyLimit();
+  const limitUsd = Number(input.value);
+  if (input.value.trim() === '' || !Number.isFinite(limitUsd) || limitUsd < 0 || limitUsd > 10000) {
+    appendMessage('system', 'Inference limit must be between 0 and 10000 USDC.');
+    input.value = previous ?? '';
+    return;
+  }
+  const res = await fetch('/api/settings/inference-budget', {
+    method: 'POST',
+    headers: apiHeaders(),
+    body: JSON.stringify({
+      limitUsd,
+      vaultAddress: vaultInput.value.trim(),
+      chainId: currentChainId,
+      operatorAddress: connectedAddress,
+      authSignature, authTimestamp,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    appendMessage('system', `Failed to set inference limit: ${err.error || res.status}`);
+    input.value = previous ?? '';
+    return;
+  }
+  if (limitUsd === null) localStorage.removeItem(INFERENCE_LIMIT_KEY);
+  else localStorage.setItem(INFERENCE_LIMIT_KEY, String(limitUsd));
+  appendMessage('system', limitUsd === null ? 'Rolling 24-hour inference limit removed.' : `Rolling 24-hour inference limit set to $${limitUsd}.`);
 }
 
 /* ================================================================
@@ -490,7 +554,7 @@ async function resetNavShieldThreshold() {
 
 async function disableNavShieldThreshold() {
   if (!connectedAddress || !vaultInput.value.trim()) {
-    appendMessage('system', 'Connect a wallet and enter a vault address before disabling NAV Shield.');
+    showSettingsError('Connect a wallet and enter a vault address before disabling NAV Shield.');
     return;
   }
 
@@ -519,12 +583,17 @@ async function disableNavShieldThreshold() {
     localStorage.setItem(navShieldKey(), '0:' + Date.now());
     input.value = '0';
     updateNavShieldUiState(true);
-    appendMessage('system', 'NAV Shield temporarily disabled for 10 minutes. It will reset to 10% automatically.');
+    showSettingsError('NAV Shield is temporarily disabled for 10 minutes. It will reset to 10% automatically.');
   } catch (err) {
-    appendMessage('system', `Failed to disable NAV shield: ${err instanceof Error ? err.message : String(err)}`);
+    showSettingsError(`Failed to disable NAV shield: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     input.disabled = false;
   }
+}
+
+async function toggleNavShieldThreshold() {
+  if (isNavShieldDisabled()) await resetNavShieldThreshold();
+  else await disableNavShieldThreshold();
 }
 
 function updateNavShieldUiState(disabled) {
@@ -533,14 +602,16 @@ function updateNavShieldUiState(disabled) {
   const disableBtn = document.getElementById('nav-shield-disable');
   const status = document.getElementById('nav-shield-status');
   if (disabled) {
-    resetBtn.style.display = 'inline-block';
-    disableBtn.style.display = 'none';
+    resetBtn.style.display = 'none';
+    disableBtn.style.display = 'inline-grid';
+    disableBtn.textContent = 'Enable';
     status.style.display = 'inline';
     status.textContent = 'Disabled — resets in 10 min';
     input.style.color = 'var(--error)';
   } else {
     resetBtn.style.display = input.value !== String(DEFAULT_NAV_SHIELD_PCT) ? 'inline-block' : 'none';
-    disableBtn.style.display = 'inline-block';
+    disableBtn.style.display = 'inline-grid';
+    disableBtn.textContent = '×';
     status.style.display = 'none';
     status.textContent = '';
     input.style.color = '';
@@ -585,28 +656,24 @@ function restoreTradeSettings() {
   // value this wallet saved so the panel reflects the persisted default)
   document.getElementById('sync-tolerance').value =
     localStorage.getItem(syncToleranceKey()) ?? String(DEFAULT_SYNC_TOLERANCE_PCT);
+  document.getElementById('inference-daily-limit').value = getInferenceDailyLimit();
 }
 
-function toggleTestnet() {
-  const on = document.getElementById('testnet-toggle').checked;
+function toggleTestnet(value) {
+  const on = typeof value === 'boolean' ? value : document.getElementById('testnet-toggle').checked;
   localStorage.setItem('rigoblock_testnet', on);
   setCurrentChainId(on ? DEFAULT_TESTNET_CHAIN_ID : 1);
-  window.updateChainDisplay();
   window.applyTestnetState(on);
   window.refreshDelegationStatus();
 }
 
 function applyTestnetState(on) {
+  window.dispatchEvent(new CustomEvent('rigoblock:testnet', { detail: on }));
   const label = document.getElementById('network-mode-label');
   if (label) {
     label.textContent = on ? 'Testnet' : 'Mainnet';
     label.style.color = on ? 'var(--warn)' : 'var(--success)';
   }
-}
-
-function updateChainDisplay() {
-  const el = document.getElementById('chain-display');
-  if (el) el.textContent = CHAIN_NAMES[currentChainId] || 'Chain ' + currentChainId;
 }
 
 export {
@@ -621,10 +688,11 @@ export {
   slippageKey, slippageOverrideKey, shieldKey, shieldToleranceKey, navShieldKey, syncToleranceKey,
   getSlippageBps, onSlippageChange, onSyncToleranceChange,
   onSwapShieldToleranceChange, resetSwapShieldTolerance,
-  getNavShieldPct, onNavShieldThresholdChange, resetNavShieldThreshold, disableNavShieldThreshold,
+  getNavShieldPct, onNavShieldThresholdChange, resetNavShieldThreshold, disableNavShieldThreshold, toggleNavShieldThreshold,
   updateNavShieldUiState, isNavShieldDisabled,
   startShieldTimer, restoreTradeSettings,
-  toggleTestnet, applyTestnetState, updateChainDisplay,
+  toggleTestnet, applyTestnetState,
   loadAiSettings, saveAiSettings, openSettings, toggleAiSettings,
-  onAiProviderChange, getAiRequestParams,
+  onAiProviderChange, getAiRequestParams, getAiSettings, setAiSetting,
+  getInferenceDailyLimit, onInferenceLimitChange,
 };

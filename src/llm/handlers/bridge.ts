@@ -17,7 +17,7 @@ import {
   getStoredSyncTolerance,
 } from "../../services/crosschain.js";
 import {
-  friendlyError, resolveChainArg, resolveChainName, txActionLine,
+  resolveChainArg, resolveChainName, txActionLine,
 } from "../client.js";
 
 
@@ -303,7 +303,6 @@ export async function handle_get_aggregated_nav(
 
   return {
     message: messageLines.join("\n"),
-    selfContained: true,
     suggestions: [
       "Bridge USDT to Arbitrum",
       "Create a TWAP order",

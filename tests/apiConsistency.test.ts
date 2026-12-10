@@ -18,20 +18,13 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { app } from "../src/index.js";
 import { getProtectedRoutes, PUBLIC_API_ROUTES, isPublicApiRoute } from "../src/middleware/x402.js";
+import { createValidTestEnv } from "./testEnv.js";
 
 const SRC_DIR = join(__dirname, "../src");
 const PUBLIC_DIR = join(__dirname, "../public");
 
-function mockEnv(): Record<string, string> {
-  return {
-    UNISWAP_API_KEY: "test",
-    ZEROX_API_KEY: "test",
-    ALCHEMY_API_KEY: "test",
-    // Empty CDP creds so x402 middleware skips initialization in tests
-    // (avoids noisy facilitator error logs).
-    CDP_API_KEY_ID: "",
-    CDP_API_KEY_SECRET: "",
-  };
+function mockEnv() {
+  return createValidTestEnv();
 }
 
 // ── Route Discovery from src/index.ts ───────────────────────────────────

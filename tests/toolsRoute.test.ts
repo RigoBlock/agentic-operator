@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
+import type { AppVariables } from "../src/types.js";
 
 const {
   mockVerifyOperatorAuth,
@@ -41,8 +42,9 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  executeToolCall: mockExecuteToolCall,
+vi.mock("../src/llm/client.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/llm/client.js")>(),
+  invokeToolCall: mockExecuteToolCall,
   TOOL_NAME_ALIASES: {} as Record<string, string>,
   OPERATOR_VERIFIED_TOOLS: new Set<string>(),
 }));
@@ -79,7 +81,11 @@ const DRAFT_TX = {
 };
 
 function createApp() {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AppVariables }>();
+  app.use("/api/tools/*", async (c, next) => {
+    c.set("x402Paid", true);
+    await next();
+  });
   app.route("/api/tools", tools);
   return app;
 }
@@ -96,7 +102,7 @@ function makeBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function post(app: Hono, body: Record<string, unknown>) {
+async function post(app: Hono<{ Variables: AppVariables }>, body: Record<string, unknown>) {
   return app.request("http://localhost/api/tools?toolName=build_vault_swap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -105,7 +111,7 @@ async function post(app: Hono, body: Record<string, unknown>) {
 }
 
 describe("POST /api/tools execution mode", () => {
-  let app: Hono;
+  let app: Hono<{ Variables: AppVariables }>;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -171,6 +177,29 @@ describe("POST /api/tools execution mode", () => {
     expect(data.operationId).toBeUndefined();
   });
 
+  it("returns the shared message and machine-readable error code to external agents", async () => {
+    mockExecuteToolCall.mockResolvedValue({
+      message: "Upstream provider rejected the request origin",
+      error: {
+        code: "UPSTREAM_ORIGIN_REJECTED",
+        message: "Upstream provider rejected the request origin",
+        status: 500,
+      },
+    });
+
+    const res = await post(app, makeBody());
+    const data = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(data).toEqual({
+      tool: "build_vault_swap",
+      message: "Upstream provider rejected the request origin",
+      error: "Upstream provider rejected the request origin",
+      code: "UPSTREAM_ORIGIN_REJECTED",
+    });
+    expect(mockPrepareTransaction).not.toHaveBeenCalled();
+  });
+
   it("delegated without operator auth → downgraded to manual", async () => {
     const res = await post(
       app,
@@ -181,8 +210,8 @@ describe("POST /api/tools execution mode", () => {
         authTimestamp: undefined,
       }),
     );
-    expect(res.status).toBe(401);
-    expect(mockExecuteToolCall).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockExecuteToolCall.mock.calls[0][1].executionMode).toBe("manual");
     expect(mockRunTransactionFlow).not.toHaveBeenCalled();
   });
 });

@@ -34,8 +34,9 @@ vi.mock("../src/services/auth.js", () => ({
   },
 }));
 
-vi.mock("../src/llm/client.js", () => ({
-  executeToolCall: mockExecuteToolCall,
+vi.mock("../src/llm/client.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/llm/client.js")>(),
+  invokeToolCall: mockExecuteToolCall,
   TOOL_NAME_ALIASES: {},
   OPERATOR_VERIFIED_TOOLS: new Set(["set_default_slippage"]),
   VAULT_TX_TOOLS: new Set(["build_vault_swap"]),
@@ -119,6 +120,7 @@ describe("POST /api/tools auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           arguments: {},
@@ -142,6 +144,24 @@ describe("POST /api/tools auth gate", () => {
     expect(ctx.operatorAddress?.toLowerCase()).toBe(ATTACKER_ADDRESS.toLowerCase());
   });
 
+  it("rejects valid operator auth without payment", async () => {
+    mockVerifyOperatorAuth.mockResolvedValue(undefined);
+    const app = createApp();
+    const res = await app.request("/api/tools?toolName=get_vault_info", {
+      method: "POST",
+      headers: {
+        "x-operator-address": ATTACKER_ADDRESS,
+        "x-auth-signature": "0x1234",
+        "x-auth-timestamp": String(Date.now()),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ arguments: {}, chainId: CHAIN_ID, vaultAddress: VICTIM_VAULT }),
+    }, { KV: createMockKV() } as Env);
+
+    expect(res.status).toBe(402);
+    expect(mockExecuteToolCall).not.toHaveBeenCalled();
+  });
+
   it("rejects operator-only tools when header auth address does NOT own the vault", async () => {
     mockVerifyOperatorAuth.mockRejectedValue(new AuthError("Access denied: not owner", 403));
 
@@ -155,6 +175,7 @@ describe("POST /api/tools auth gate", () => {
           "x-auth-signature": "0x1234",
           "x-auth-timestamp": String(Date.now()),
           "Content-Type": "application/json",
+          "x-simulate-x402-paid": "true",
         },
         body: JSON.stringify({
           arguments: { slippage: "5%" },
@@ -210,7 +231,7 @@ describe("POST /api/tools auth gate", () => {
       { KV: createMockKV() } as Env,
     );
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(402);
     expect(mockExecuteToolCall).not.toHaveBeenCalled();
   });
 });

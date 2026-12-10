@@ -189,16 +189,9 @@ async function pollTransactionReceipt(txHash, tx, statusEl) {
           }
           // Refresh delegation status (handles chat-based delegation setup)
           window.refreshDelegationStatus();
-          // Progression after a confirmed tx:
-          //  - tx.nextStep: deterministic multi-step (e.g. fund_pool approve →
-          //    mint) — re-invoke the tool directly, no LLM roundtrip.
-          //  - otherwise: auto-progress to next strategy step if agent is
-          //    leading a multi-step flow.
-          if (tx.nextStep) {
-            setTimeout(() => runToolNextStep(tx), 1200);
-          } else {
-            setTimeout(() => window.autoProgressAfterTx(null), 4500);
-          }
+          // Deterministic multi-step flows (e.g. fund_pool approve → mint)
+          // re-invoke the named tool directly, with no LLM roundtrip.
+          if (tx.nextStep) setTimeout(() => runToolNextStep(tx), 1200);
         } else {
           statusEl.style.color = 'var(--error)';
           statusEl.innerHTML = `✗ Transaction reverted — <a href="${explorerUrl}" target="_blank" rel="noopener">${shortHash} ↗</a>`;

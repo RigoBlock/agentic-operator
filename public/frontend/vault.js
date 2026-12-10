@@ -2,7 +2,7 @@ import {
   connectedAddress,
   currentChainId, setCurrentChainId,
   vaultInput,
-  CHAIN_NAMES, TESTNET_CHAINS_LIST,
+  TESTNET_CHAINS_LIST,
   lastEventTimestamp, setLastEventTimestamp,
   strategyPollTimer, setStrategyPollTimer,
   setExecutionMode, setDelegationState,
@@ -11,7 +11,7 @@ import {
 } from './state.js';
 
 import {
-  applyTestnetState, updateChainDisplay,
+  applyTestnetState,
 } from './settings.js';
 
 import { appendMessage } from './chat-ui.js';
@@ -91,7 +91,6 @@ function loadVault(address) {
 function restoreLastVault() {
   // Restore network mode FIRST
   const testnetOn = localStorage.getItem('rigoblock_testnet') === 'true';
-  document.getElementById('testnet-toggle').checked = testnetOn;
   applyTestnetState(testnetOn);
   if (testnetOn) setCurrentChainId(DEFAULT_TESTNET_CHAIN_ID);
 
@@ -99,12 +98,6 @@ function restoreLastVault() {
   if (vaults.length > 0) {
     vaultInput.value = vaults[0].address;
     // Don't restore cached chainId -- validateVault() will discover it
-    updateChainDisplay();
-    const status = document.getElementById('vault-status');
-    status.className = 'vault-info-badge';
-    status.textContent = vaults[0].name || 'last used';
-  } else {
-    updateChainDisplay();
   }
 }
 
@@ -167,21 +160,15 @@ vaultInput.addEventListener('input', () => {
     setExecutionMode('manual');
     window.updateDelegationUI(null);
     validateTimer = setTimeout(window.validateVault, 600);
-  } else {
-    document.getElementById('vault-status').textContent = '';
   }
 });
 
 async function validateVault() {
   const addr = vaultInput.value.trim();
   const chainId = currentChainId;
-  const status = document.getElementById('vault-status');
-  if (!addr || addr.length !== 42) { status.textContent = ''; return; }
+  if (!addr || addr.length !== 42) return;
   if (validateInProgress) return;
   validateInProgress = true;
-
-  status.className = 'vault-info-badge';
-  status.textContent = 'checking\u2026';
 
   let valid = false;
   let foundChainId = chainId;
@@ -202,41 +189,18 @@ async function validateVault() {
       const isTestnet = TESTNET_CHAINS_LIST.some(c => c.id === foundChainId);
       const currentlyTestnet = document.getElementById('testnet-toggle').checked;
       if (isTestnet !== currentlyTestnet) {
-        // Vault found on other network mode -- inform but don't switch
-        const modeLabel = isTestnet ? 'testnet' : 'mainnet';
-        status.className = 'vault-info-badge';
-        status.textContent = `${name || 'valid'} -- on ${CHAIN_NAMES[foundChainId] || 'chain ' + foundChainId} (${modeLabel})`;
         saveVault(addr, foundChainId, name);
         validateInProgress = false;
         return;
       }
       // Same network mode -- safe to auto-switch chain
       setCurrentChainId(foundChainId);
-      window.updateChainDisplay();
-    }
-
-    const chainLabel = foundChainId !== chainId
-      ? ` on ${CHAIN_NAMES[foundChainId] || 'chain ' + foundChainId}` : '';
-    status.className = 'vault-info-badge';
-    status.textContent = (name || 'valid') + chainLabel;
-
-    // Check ownership if wallet connected
-    if (connectedAddress && data.owner) {
-      const owner = data.owner.toLowerCase();
-      if (owner !== connectedAddress.toLowerCase()) {
-        status.className = 'vault-info-badge error';
-        status.textContent = name || 'valid';
-      } else {
-        status.className = 'vault-info-badge';
-        status.textContent = (name || 'valid') + ' (owned)';
-      }
     }
 
     saveVault(addr, foundChainId, name);
     valid = true;
   } catch {
-    status.className = 'vault-info-badge error';
-    status.textContent = 'not a vault on any chain';
+    // Invalid or unavailable vaults stay unselected.
   }
 
   // Post-validation work: delegation refresh, strategy polling, trade settings.
@@ -264,12 +228,10 @@ async function validateVault() {
    ================================================================ */
 function updateOnboardingVisibility() {
   const onboarding = document.getElementById('pool-onboarding');
+  const welcome = document.getElementById('welcome-panel');
   const vault = vaultInput.value.trim();
-  if (!vault || vault.length < 42) {
-    onboarding.style.display = '';
-  } else {
-    onboarding.style.display = 'none';
-  }
+  if (welcome) welcome.style.display = connectedAddress ? 'none' : '';
+  if (onboarding) onboarding.style.display = connectedAddress && vault.length < 42 ? '' : 'none';
 }
 
 // Listen on vault input changes

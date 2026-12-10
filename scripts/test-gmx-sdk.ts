@@ -5,7 +5,7 @@ async function main() {
   const vault = (process.argv[2] || "0xEfa4bDf566aE50537A507863612638680420645C") as Address;
   console.log("Fetching positions using SDK for", vault);
 
-  const sdk = createGmxSdk(vault);
+  const sdk = await createGmxSdk(vault);
   console.log("SDK account:", sdk.account);
 
   const { marketsInfoData, tokensData } = await sdk.markets.getMarketsInfo();
