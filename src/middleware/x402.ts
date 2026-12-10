@@ -31,8 +31,8 @@
  * isolate otherwise caches its own — unmatchable across isolates. With the pin,
  * every isolate signs and validates against the same address for 24h.
  *
- * Uses @x402/core SDK with ExactEvmScheme + UptoEvmScheme. Bazaar discovery
- * metadata is declared via @x402/extensions declareDiscoveryExtension.
+ * Uses @x402/core SDK with ExactEvmScheme + UptoEvmScheme. Production-only
+ * Bazaar discovery metadata is declared via @x402/extensions declareDiscoveryExtension.
  *
  * @see https://docs.cdp.coinbase.com/x402/quickstart-for-sellers
  */
@@ -46,6 +46,7 @@ import type {
   HTTPAdapter,
   HTTPRequestContext,
   HTTPProcessResult,
+  RouteConfig,
   RoutesConfig,
 } from "@x402/core/server";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -124,8 +125,8 @@ function getProtectedMethodsForPath(path: string): string[] {
 // read from the tool definitions at module load — x402Price is the ONLY price
 // source. Do not re-declare a different amount here or in settlement code.
 
-function buildProtectedRoutes(origin = DEFAULT_PUBLIC_ORIGIN): RoutesConfig {
-  return {
+function buildProtectedRoutes(origin = DEFAULT_PUBLIC_ORIGIN): Record<string, RouteConfig> {
+  const routes: Record<string, RouteConfig> = {
   "POST /api/chat": {
     resource: publicUrl("/api/chat", origin),
     accepts: [
@@ -783,6 +784,13 @@ function buildProtectedRoutes(origin = DEFAULT_PUBLIC_ORIGIN): RoutesConfig {
     },
   },
   };
+
+  if (origin !== DEFAULT_PUBLIC_ORIGIN) {
+    for (const route of Object.values(routes)) {
+      if (route.extensions) delete route.extensions.bazaar;
+    }
+  }
+  return routes;
 }
 
 const protectedRoutesCache = new Map<string, RoutesConfig>();
@@ -818,10 +826,13 @@ function buildHttpServer(env: Env): x402HTTPResourceServer {
 
   const resourceServer = new x402ResourceServer([cdpFacilitator])
     .register(BASE_NETWORK, new ExactEvmScheme())
-    .register(BASE_NETWORK, new UptoEvmScheme())
-    .registerExtension(bazaarResourceServerExtension);
+    .register(BASE_NETWORK, new UptoEvmScheme());
+  const origin = getPublicOrigin(env);
+  if (origin === DEFAULT_PUBLIC_ORIGIN) {
+    resourceServer.registerExtension(bazaarResourceServerExtension);
+  }
 
-  const server = new x402HTTPResourceServer(resourceServer, getProtectedRoutes(getPublicOrigin(env)));
+  const server = new x402HTTPResourceServer(resourceServer, getProtectedRoutes(origin));
   return server;
 }
 

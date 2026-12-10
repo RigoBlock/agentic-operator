@@ -247,7 +247,7 @@ public/
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 22.22.2+ (use `nvm use`)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/)
 - Cloudflare account
 - [Uniswap API key](https://developers.uniswap.org)

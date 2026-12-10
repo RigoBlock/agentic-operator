@@ -9,6 +9,10 @@ updates:
       timezone: Europe/Zurich
     open-pull-requests-limit: 10
     versioning-strategy: increase-if-necessary
+    ignore:
+      - dependency-name: jsbi
+        update-types:
+          - version-update:semver-major
     groups:
       production-minor-patch:
         dependency-type: production

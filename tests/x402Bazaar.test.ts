@@ -1,8 +1,8 @@
 /**
  * x402 Bazaar Discovery Extension Validation
  *
- * Ensures every PROTECTED_ROUTE declares a Bazaar extension that passes the
- * official SDK validation after method enrichment. This catches the common
+ * Ensures every production PROTECTED_ROUTE declares a Bazaar extension that
+ * passes the official SDK validation after method enrichment. This catches the common
  * failure mode where the extension uses a description map instead of a real
  * inputSchema, which agentic.market reports as "Input schema present: no".
  */
@@ -40,6 +40,13 @@ function enrichDeclaration(
 }
 
 describe("x402 Bazaar discovery extensions", () => {
+  it("omits Bazaar discovery on non-production origins", () => {
+    const routes = getProtectedRoutes("https://trader.staging.rigoblock.com");
+    for (const config of Object.values(routes)) {
+      expect(config.extensions?.bazaar).toBeUndefined();
+    }
+  });
+
   for (const [key, config] of Object.entries(getProtectedRoutes())) {
     const [method, ...pathParts] = key.split(" ");
     const path = pathParts.join(" ");
