@@ -993,6 +993,15 @@ export async function executeStoredSimulation(
   );
 }
 
+function transactionLinkLabel(link: string): string {
+  try {
+    const hostname = new URL(link).hostname.replace(/^www\./, "");
+    const name = hostname.split(".").at(-2);
+    if (name) return `View transaction on ${name[0].toUpperCase()}${name.slice(1)}`;
+  } catch {}
+  return "View transaction";
+}
+
 /**
  * Format executeTxList outcomes into a markdown summary string
  * suitable for returning in ChatResponse.reply.
@@ -1000,14 +1009,14 @@ export async function executeStoredSimulation(
 export function formatOutcomesMarkdown(outcomes: TxExecOutcome[]): string {
   const parts: string[] = [];
   for (const { tx, result, error, fallbackToManual } of outcomes) {
-    const desc = tx.description || "Transaction";
+    const desc = (tx.description || "Transaction").replace(/^\[[^\]]+\]\s*/, "");
     if (result?.confirmed) {
-      const gasInfo = result.gasCostEth ? ` Gas: ${result.gasCostEth} ETH.` : "";
       const link = result.explorerUrl || result.txHash;
+      const linkMarkdown = link ? `\n[${transactionLinkLabel(link)}](${link})` : "";
       const fallbackNote = result.sponsoredFallbackReason
         ? `\n\nℹ️ ${result.sponsoredFallbackReason}`
         : "";
-      parts.push(`✅ ${desc} confirmed in block ${result.blockNumber || "?"}.${gasInfo} [View](${link})${fallbackNote}`);
+      parts.push(`✅ ${desc}${linkMarkdown}${fallbackNote}`);
     } else if (result?.reverted) {
       const gasWasted = result.gasCostEth ? ` (gas spent: ${result.gasCostEth} ETH)` : "";
       const link = result.explorerUrl || result.txHash;

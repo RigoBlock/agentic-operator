@@ -73,5 +73,24 @@ export async function ensureWebhookRegistered(
 }
 
 export function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function markdownToTelegramHtml(text: string): string {
+  const linkPattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let html = "";
+  let offset = 0;
+  for (const match of text.matchAll(linkPattern)) {
+    const [markdown, label, url] = match;
+    const index = match.index;
+    html += escapeHtml(text.slice(offset, index));
+    html += `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`;
+    offset = index + markdown.length;
+  }
+  return html + escapeHtml(text.slice(offset));
 }

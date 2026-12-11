@@ -7,7 +7,6 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 const appendMessage = vi.hoisted(() => vi.fn());
-const handleChatResponse = vi.hoisted(() => vi.fn());
 const useAgent = vi.hoisted(() => vi.fn());
 const useAgentChat = vi.hoisted(() => vi.fn());
 
@@ -30,23 +29,30 @@ vi.mock("/frontend/state.js", () => ({
   vaultInput: { value: "" },
   getSessionToken: () => "session",
   getDeviceId: () => "0x11111111111111111111111111111111",
+  setCurrentChainId: vi.fn(),
+  CHAIN_NAMES: { 1: "Ethereum", 8453: "Base" },
+  TESTNET_CHAINS_LIST: [],
 }));
 vi.mock("/frontend/chat-ui.js", () => ({ appendMessage }));
 vi.mock("/frontend/settings.js", () => ({
   getAiRequestParams: () => ({}),
   getSlippageBps: () => 100,
   slippageOverrideKey: () => "slippage",
+  applyTestnetState: vi.fn(),
 }));
 vi.mock("/frontend/wallet.js", () => ({ openWalletPicker: vi.fn() }));
 vi.mock("/frontend/session.js", () => ({ ensureOperatorSession: vi.fn(async () => {}) }));
 vi.mock("/frontend/payment-ui.js", () => ({ ensureChatCredits: vi.fn(async () => true) }));
-vi.mock("/frontend/chat-transactions.js", () => ({ handleChatResponse }));
+vi.mock("/frontend/delegation-status.js", () => ({ refreshDelegationStatus: vi.fn(), syncExecutionMode: vi.fn() }));
+vi.mock("/frontend/tx-modal.js", () => ({ showTransactionModal: vi.fn() }));
+vi.mock("/frontend/api.js", () => ({ fetchAgentBalance: vi.fn() }));
+vi.mock("../src/frontend/turn-actions.js", () => ({ executeStoredOperation: vi.fn(), cancelStoredOperation: vi.fn() }));
 
-describe("Think empty conversation state", () => {
-  it("keeps the composer available for prompt-first creation without repeated warnings", async () => {
+describe("Think conversation rendering", () => {
+  it("renders the persisted transcript through React and loads finalized turn responses", async () => {
     document.documentElement.innerHTML = readFileSync(join(__dirname, "../public/index.html"), "utf8");
     window.updateOnboardingVisibility = vi.fn();
-    const call = vi.fn(async () => ({ reply: "ok" }));
+    const call = vi.fn(async (method) => method === "getBrowserResponses" ? {} : { reply: "ok" });
     useAgent.mockReturnValue({ connectionError: null, call, close: vi.fn() });
     useAgentChat.mockReturnValue({
       messages: [
@@ -60,7 +66,7 @@ describe("Think empty conversation state", () => {
               state: "output-available",
               output: { message: "Raw tool output that Think must interpret." },
             },
-            { type: "text", text: "Think's interpreted answer." },
+            { type: "text", text: "Think's **interpreted** answer." },
           ],
         },
       ],
@@ -86,16 +92,18 @@ describe("Think empty conversation state", () => {
     });
     expect(inputArea.style.display).not.toBe("none");
     expect(useAgentChat.mock.calls[0][0].getInitialMessages).toBeUndefined();
-    expect(appendMessage).toHaveBeenCalledWith("user", "persisted message");
-    expect(appendMessage).toHaveBeenCalledWith("assistant", "Think's interpreted answer.");
-    expect(appendMessage).not.toHaveBeenCalledWith("assistant", "Raw tool output that Think must interpret.");
+    expect(call).toHaveBeenCalledWith("getBrowserResponses");
+    expect(document.getElementById("chat").textContent).toContain("persisted message");
+    expect(document.getElementById("chat").textContent).toContain("Think's interpreted answer.");
+    expect(document.getElementById("chat").textContent).not.toContain("Raw tool output");
+    expect(document.querySelector("#chat strong")?.textContent).toBe("interpreted");
 
     const input = document.getElementById("input");
     input.value = "new request";
     await act(async () => {
       window.dispatchEvent(new Event("rigoblock:send"));
     });
-    expect(document.getElementById("thinking-indicator")?.textContent).toBe("Analyzing...");
+    expect(document.getElementById("chat").textContent).toContain("Analyzing…");
 
     await act(async () => {
       await useAgentChat.mock.calls[0][0].onTurnEnd({
@@ -105,7 +113,6 @@ describe("Think empty conversation state", () => {
       });
     });
     expect(call).toHaveBeenCalledWith("getBrowserResponse", ["turn-1"]);
-    expect(handleChatResponse).toHaveBeenCalledWith({ reply: "ok" });
-    expect(document.getElementById("thinking-indicator")).toBeNull();
+    expect(document.getElementById("chat").textContent).not.toContain("Analyzing…");
   });
 });

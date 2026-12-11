@@ -28,6 +28,47 @@
 }
 .msg.assistant .msg-content th { background: var(--bg); color: var(--muted); }
 .msg.assistant .msg-content pre { overflow-x: auto; }
+.markdown-body { white-space: normal; overflow-wrap: anywhere; }
+.markdown-body p { margin: 0 0 9px; }
+.markdown-body p:last-child, .markdown-body ul:last-child, .markdown-body ol:last-child { margin-bottom: 0; }
+.markdown-body ul, .markdown-body ol { margin: 5px 0 10px; padding-left: 22px; }
+.markdown-body li + li { margin-top: 4px; }
+.markdown-heading { margin: 12px 0 6px; font-weight: 650; }
+.markdown-table-wrap { max-width: 100%; overflow-x: auto; }
+.turn-artifacts {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--border); white-space: normal;
+}
+.transaction-proposal {
+  padding: 12px 14px; background: rgba(31,111,235,0.06);
+  border: 1px solid rgba(31,111,235,0.15); border-radius: 8px;
+}
+.transaction-proposal .trade-pair {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  font-size: 14px; font-weight: 600;
+}
+.transaction-proposal .trade-arrow { color: var(--muted); }
+.transaction-proposal .trade-amount.buy { color: var(--success); }
+.transaction-proposal .trade-meta { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.trade-description { font-weight: 600; }
+.turn-artifacts .confirm-actions { display: flex; gap: 8px; }
+.turn-artifacts .btn-agent-exec {
+  padding: 7px 14px; border: 0; border-radius: 6px; cursor: pointer;
+  font-size: 13px; font-weight: 500;
+}
+.turn-artifacts .btn-agent-exec:disabled { cursor: wait; opacity: .6; }
+.turn-artifacts .btn-agent-exec.approve { background: var(--success); color: #000; }
+.turn-artifacts .btn-agent-exec.reject { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+.turn-status { color: var(--accent); font-size: 12px; }
+.turn-status.muted { color: var(--muted); }
+.turn-status.error { color: var(--error); }
+.receipt-status-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; }
+.receipt-status-icon.success { color: var(--success); }
+.receipt-status-icon.failed { color: var(--error); }
+.receipt-status-icon.pending { color: var(--accent); }
+.receipt-link { display: inline-block; margin-top: 5px; color: var(--accent); font-size: 12px; text-decoration: none; }
+.receipt-link:hover { text-decoration: underline; }
+.msg.system.thinking { align-self: flex-start; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .suggestion-chips, .suggestions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .suggestion-chip {
   padding: 6px 10px; border: 1px solid var(--border); border-radius: 999px;

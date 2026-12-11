@@ -21,8 +21,8 @@ import type {
   UnsignedTransaction,
 } from "../types.js";
 import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK, getToolX402Price } from "../llm/tools.js";
-import { buildSystemPrompt } from "../llm/prompts.js";
-import { getSkillSystemPrompt, getSkillTools } from "../skills/index.js";
+import { SYSTEM_PROMPT } from "../llm/prompts.js";
+import { getSkillTools } from "../skills/index.js";
 import { invokeToolCall, toolErrorResult, VAULT_TX_TOOLS, type ToolResult } from "../llm/client.js";
 import { prepareTransaction } from "../services/transactionPrepare.js";
 import {
@@ -61,6 +61,11 @@ interface TurnConfiguration {
   internalPayment?: boolean;
   externalPayment?: boolean;
   confirmExecution?: boolean;
+}
+
+interface TurnToolContext {
+  configuration: TurnConfiguration;
+  artifacts: TurnArtifacts;
 }
 
 interface TurnArtifacts {
@@ -133,6 +138,8 @@ function normalizeUsage(usage: unknown): TurnMetadata["usage"] {
 export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   initialState = {};
   private cloudflareAI?: ReturnType<typeof createAI>;
+  private responsePromises = new Map<string, Promise<ChatResponse>>();
+  private turnToolContexts = new Map<string, TurnToolContext>();
 
   override resolveModel(model = this.getModel()): LanguageModel {
     if (typeof model !== "string") return model;
@@ -157,7 +164,7 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   }
 
   getSystemPrompt(): string {
-    return `${buildSystemPrompt(getSkillSystemPrompt() || undefined)}\n\n${RUNTIME_CONTEXT_PACK}`;
+    return SYSTEM_PROMPT;
   }
 
   getMessengers(): ThinkMessengers {
@@ -327,7 +334,8 @@ CURRENT SESSION CONTEXT:
 - Operator wallet: ${context.operatorAddress || "not connected"}
 - Execution mode: ${context.executionMode || "manual"}
 ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
-    const tools = this.rigoblockTools(configuration, artifacts);
+    const tools = this.getTools();
+    (this.turnToolContexts ??= new Map()).set(requestId, { configuration, artifacts });
 
     return {
       system,
@@ -356,17 +364,19 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     };
   }
 
-  private rigoblockTools(
-    configuration: TurnConfiguration,
-    artifacts: TurnArtifacts,
-  ): ToolSet {
+  override getTools(): ToolSet {
     const definitions = [...AGENT_TOOL_DEFINITIONS, ...getSkillTools()];
     return Object.fromEntries(definitions.map((definition) => {
       const name = definition.function.name;
       return [name, tool({
         description: definition.function.description,
         inputSchema: jsonSchema(definition.function.parameters as never),
-        execute: async (args) => this.executeRigoblockTool(configuration, artifacts, name, args as Record<string, unknown>),
+        execute: async (args) => {
+          const requestId = this.activeTurn?.requestId;
+          const turn = requestId ? this.turnToolContexts?.get(requestId) : undefined;
+          if (!turn) throw new Error("The active turn's tool configuration is unavailable");
+          return this.executeRigoblockTool(turn.configuration, turn.artifacts, name, args as Record<string, unknown>);
+        },
       })];
     }));
   }
@@ -458,7 +468,29 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     }
   }
 
+  private responseKey(requestId: string): string {
+    return `response:${requestId}`;
+  }
+
+  private async finalizedResponseForTurn(message: UIMessage): Promise<ChatResponse> {
+    const metadata = turnMetadata(message);
+    if (!metadata) throw new Error("Think completed without Rigoblock message metadata");
+    const stored = await this.ctx.storage.kv.get<ChatResponse>(this.responseKey(metadata.requestId));
+    if (stored) return stored;
+    const pending = this.responsePromises?.get(metadata.requestId);
+    if (pending) return pending;
+    const responsePromise = this.responseForTurn(message)
+      .then(async (response) => {
+        await this.ctx.storage.kv.put(this.responseKey(metadata.requestId), response);
+        return response;
+      })
+      .finally(() => this.responsePromises?.delete(metadata.requestId));
+    (this.responsePromises ??= new Map()).set(metadata.requestId, responsePromise);
+    return responsePromise;
+  }
+
   async onChatResponse(result: Parameters<Think["onChatResponse"]>[0]): Promise<void> {
+    this.turnToolContexts?.delete(result.requestId);
     const metadata = turnMetadata(result.message);
     const conversationId = this.name.startsWith("chat:") ? this.name.slice(5) : undefined;
     await recordConversationTurn(
@@ -469,7 +501,7 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     );
     if (!metadata || result.status !== "completed") return;
 
-    const finalized = await this.responseForTurn(result.message);
+    const finalized = await this.finalizedResponseForTurn(result.message);
     if (finalized.operationId) {
       const chatId = this.name.match(/^messenger:telegram:telegram:(-?\d+)$/)?.[1];
       if (chatId) {
@@ -524,6 +556,7 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
   }
 
   onChatError(error: unknown, ctx?: { requestId?: string }): unknown {
+    if (ctx?.requestId) this.turnToolContexts?.delete(ctx.requestId);
     console.error(`[think] Chat turn failed: ${error instanceof Error ? error.message : String(error)}`, error);
     if (ctx?.requestId) {
       this.ctx.waitUntil((async () => {
@@ -579,6 +612,37 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
   async getBrowserResponse(requestId: string): Promise<ChatResponse> {
     const message = (await this.getMessages()).find((item) => turnMetadata(item as UIMessage)?.requestId === requestId);
     if (!message) throw new Error("Think completed without its assistant message");
-    return this.responseForTurn(message as UIMessage);
+    return this.finalizedResponseForTurn(message as UIMessage);
+  }
+
+  @callable()
+  async getBrowserResponses(): Promise<Record<string, ChatResponse>> {
+    const responses: Record<string, ChatResponse> = {};
+    for (const message of await this.getMessages()) {
+      const requestId = turnMetadata(message as UIMessage)?.requestId;
+      if (!requestId) continue;
+      const response = await this.ctx.storage.kv.get<ChatResponse>(this.responseKey(requestId));
+      if (response) responses[requestId] = response;
+    }
+    return responses;
+  }
+
+  @callable()
+  async recordBrowserExecution(
+    requestId: string,
+    execution: Pick<ChatResponse, "executionResult" | "executionResults" | "fallbackToManual" | "cancelled">,
+  ): Promise<ChatResponse> {
+    const key = this.responseKey(requestId);
+    const stored = await this.ctx.storage.kv.get<ChatResponse>(key);
+    if (!stored) throw new Error("The prepared turn response is unavailable");
+    const response = {
+      ...stored,
+      executionResult: execution.executionResult,
+      executionResults: execution.executionResults,
+      fallbackToManual: execution.fallbackToManual,
+      cancelled: execution.cancelled,
+    };
+    await this.ctx.storage.kv.put(key, response);
+    return response;
   }
 }

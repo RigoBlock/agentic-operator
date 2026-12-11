@@ -134,8 +134,8 @@ async function performRefreshDelegationStatus(vault) {
     const isActive = delegationState.isActiveOnChain != null
       ? delegationState.isActiveOnChain
       : (delegationState.isActiveInKV || false);
-    if (delegationState.agentAddress && isActive) {
-      fetchAgentBalance(vault);
+    if (connectedAddress && delegationState.agentAddress && isActive) {
+      fetchAgentBalance(vault, currentChainId).catch(() => null);
     }
   } catch {
     updateDelegationUI(delegationState);

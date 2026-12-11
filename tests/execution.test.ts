@@ -425,7 +425,7 @@ describe("formatOutcomesMarkdown", () => {
         sponsoredFallbackReason: "Sponsored execution failed: paymaster spending limit reached. Fell back to direct agent-wallet broadcast.",
       },
     }]);
-    expect(summary).toContain("✅ Test swap confirmed");
+    expect(summary).toContain("✅ Test swap\n");
     expect(summary).toContain("Sponsored execution failed");
     expect(summary).toContain("Fell back to direct agent-wallet broadcast");
   });

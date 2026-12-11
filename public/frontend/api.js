@@ -3,7 +3,7 @@
  */
 
 import {
-  apiHeaders, lastEventTimestamp, setLastEventTimestamp,
+  apiHeaders, lastEventTimestamp, setLastEventTimestamp, currentChainId,
   captureSessionToken, clearSessionToken,
 } from './state.js';
 import { fetchWithPayment } from './x402.js';
@@ -58,20 +58,21 @@ export async function fetchDelegationStatus(vault, allChains = false) {
  */
 const balanceRequests = new Map();
 
-export async function fetchAgentBalance(vault) {
+export async function fetchAgentBalance(vault, chainId = currentChainId) {
   await ensureOperatorSession();
-  if (balanceRequests.has(vault)) return balanceRequests.get(vault);
+  const key = `${vault.toLowerCase()}:${chainId}`;
+  if (balanceRequests.has(key)) return balanceRequests.get(key);
   const request = (async () => {
-    const res = await fetch(`/api/delegation/balance?vaultAddress=${vault}`, { headers: apiHeaders() });
+    const res = await fetch(`/api/delegation/balance?vaultAddress=${vault}&chainId=${chainId}`, { headers: apiHeaders() });
     captureSessionToken(res);
     if (res.status === 401) clearSessionToken();
     if (!res.ok) return null;
     return res.json();
   })();
-  balanceRequests.set(vault, request);
+  balanceRequests.set(key, request);
   const result = await request;
-  if (result) setTimeout(() => balanceRequests.delete(vault), 10_000);
-  else balanceRequests.delete(vault);
+  if (result) setTimeout(() => balanceRequests.delete(key), 10_000);
+  else balanceRequests.delete(key);
   return result;
 }
 

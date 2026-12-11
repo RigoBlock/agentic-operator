@@ -265,7 +265,7 @@ describe("RigoblockThink native turn configuration", () => {
     expect(config.tools.get_swap_quote).toBeDefined();
   });
 
-  it("passes the complete tool catalog to Think without pre-routing the user intent", async () => {
+  it("exposes the complete catalog through getTools and binds execution to the active turn", async () => {
     const agent = browserAgent();
     Object.defineProperty(agent, "name", { value: "request:test" });
     Object.defineProperty(agent, "activeTurnMetadata", {
@@ -285,6 +285,11 @@ describe("RigoblockThink native turn configuration", () => {
     expect(config.tools.gmx_increase_position).toBeDefined();
     expect(config.activeTools).toContain("build_vault_swap");
     expect(config.activeTools).toContain("hyperliquid_limit_order");
+
+    Object.defineProperty(agent, "activeTurn", { value: { requestId: "turn-tools" } });
+    mocks.invokeToolCall.mockResolvedValue({ message: "Vault balance" });
+    await config.tools.get_token_balance.execute({});
+    expect(mocks.invokeToolCall).toHaveBeenCalledWith(agent.env, context, "get_token_balance", {});
   });
 
   it("delivers the shared stored operation as Telegram Execute and Cancel buttons", async () => {
@@ -324,6 +329,55 @@ describe("RigoblockThink native turn configuration", () => {
         { text: "❌ Cancel", callback_data: "cancel:operation-1" },
       ]] },
     );
+  });
+
+  it("finalizes and persists each turn response only once", async () => {
+    const agent = browserAgent();
+    const message = {
+      id: "assistant-race",
+      role: "assistant",
+      parts: [{ type: "text", text: "Swap ready" }],
+      metadata: {
+        rigoblock: {
+          requestId: "turn-race",
+          transactions: [],
+          toolCalls: [],
+          context,
+          internalPayment: false,
+          externalPayment: false,
+          userProvider: true,
+          finalModel: "model",
+          modelsUsed: ["model"],
+        },
+      },
+    };
+    let resolveResponse!: (value: { reply: string; operationId: string }) => void;
+    mocks.finalizeChatResponse.mockClear();
+    mocks.finalizeChatResponse.mockReturnValue(new Promise((resolve) => { resolveResponse = resolve; }));
+
+    const first = agent.finalizedResponseForTurn(message);
+    const second = agent.finalizedResponseForTurn(message);
+    resolveResponse({ reply: "Swap ready", operationId: "operation-1" });
+    expect(await first).toBe(await second);
+    expect(mocks.finalizeChatResponse).toHaveBeenCalledOnce();
+    expect(agent.ctx.storage.kv.put).toHaveBeenCalledWith("response:turn-race", { reply: "Swap ready", operationId: "operation-1" });
+
+    agent.ctx.storage.kv.get = vi.fn(async () => ({ reply: "Swap ready", operationId: "operation-1" }));
+    mocks.finalizeChatResponse.mockClear();
+    expect(await agent.finalizedResponseForTurn(message)).toEqual({ reply: "Swap ready", operationId: "operation-1" });
+    expect(mocks.finalizeChatResponse).not.toHaveBeenCalled();
+  });
+
+  it("preserves proposal details when recording an execution receipt", async () => {
+    const agent = browserAgent();
+    const transaction = { description: "Sell 60 GRG", chainId: 8453 };
+    agent.ctx.storage.kv.get = vi.fn(async () => ({ reply: "Swap ready", transaction, operationId: "operation-1" }));
+    agent.ctx.storage.kv.put = vi.fn(async () => undefined);
+    const executionResult = { confirmed: true, chainId: 8453, txHash: `0x${"a".repeat(64)}` };
+    const response = await agent.recordBrowserExecution("turn-1", { executionResult });
+    expect(response.transaction).toBe(transaction);
+    expect(response.executionResult).toBe(executionResult);
+    expect(agent.ctx.storage.kv.put).toHaveBeenCalledWith("response:turn-1", expect.objectContaining({ transaction, executionResult }));
   });
 
   it("keeps Think error handling synchronous and schedules budget cleanup", () => {

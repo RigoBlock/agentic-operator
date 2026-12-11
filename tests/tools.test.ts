@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { TOOL_DEFINITIONS } from "../src/llm/tools.js";
-import { CORE_PROMPT, DOMAIN_PROMPTS } from "../src/llm/prompts.js";
+import { SYSTEM_PROMPT } from "../src/llm/prompts.js";
 import { TOOL_NAME_ALIASES } from "../src/llm/client.js";
 
 // Tool names that MUST exist (security-relevant)
@@ -131,15 +131,16 @@ describe("TOOL_DEFINITIONS", () => {
 });
 
 describe("SYSTEM_PROMPT", () => {
-  const systemPrompt = CORE_PROMPT + "\n" + Object.values(DOMAIN_PROMPTS).join("\n");
+  const systemPrompt = SYSTEM_PROMPT;
 
   it("exists and is non-empty", () => {
     expect(systemPrompt).toBeTypeOf("string");
     expect(systemPrompt.length).toBeGreaterThan(100);
   });
 
-  it("mentions that grg_end_epoch targets the staking proxy (not vault)", () => {
-    expect(systemPrompt).toContain("staking proxy");
+  it("keeps operation-specific staking guidance in the tool catalog", () => {
+    const tool = TOOL_DEFINITIONS.find((definition) => definition.function.name === "grg_end_epoch");
+    expect(tool?.function.description).toContain("staking proxy");
   });
 
   it("mentions delegation for agent execution", () => {

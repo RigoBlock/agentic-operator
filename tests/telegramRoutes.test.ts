@@ -31,6 +31,7 @@ vi.mock("../src/services/telegram.js", () => ({
   answerCallbackQuery: mocks.answerCallbackQuery,
   clearReplyMarkup: mocks.clearReplyMarkup,
   escapeHtml: (value: string) => value,
+  markdownToTelegramHtml: (value: string) => value,
 }));
 
 vi.mock("../src/services/execution.js", () => ({

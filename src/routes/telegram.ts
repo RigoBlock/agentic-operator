@@ -8,6 +8,7 @@ import {
   answerCallbackQuery,
   clearReplyMarkup,
   escapeHtml,
+  markdownToTelegramHtml,
 } from "../services/telegram.js";
 import { createPairingCode, getTelegramUser, verifyPairingCode } from "../services/telegramPairing.js";
 import { cancelPendingOperation } from "../services/pendingOperation.js";
@@ -103,7 +104,7 @@ export async function handleTelegramAction(
     await settleInternalX402Payment(env, payment, {
       [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount: DELEGATED_EXECUTION_X402_PRICE }),
     });
-    await sendMessage(token, chatId, escapeHtml(formatOutcomesMarkdown(outcomes)));
+    await sendMessage(token, chatId, markdownToTelegramHtml(formatOutcomesMarkdown(outcomes)));
   } catch (error) {
     await sendMessage(token, chatId, escapeHtml(sanitizeError(error instanceof Error ? error.message : "Internal error")));
   }

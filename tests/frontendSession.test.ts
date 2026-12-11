@@ -12,6 +12,7 @@ vi.mock("../public/frontend/state.js", () => ({
   authSignature: null,
   authTimestamp: null,
   lastEventTimestamp: 0,
+  currentChainId: 1,
   setLastEventTimestamp: vi.fn(),
   captureSessionToken: vi.fn(),
   clearSessionToken: state.clearSessionToken,

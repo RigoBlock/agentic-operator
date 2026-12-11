@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useAgent } from 'agents/react';
 import { useAgentChat } from '@cloudflare/think/react';
@@ -6,35 +7,25 @@ import {
   chatEl, commandHistory, connectedAddress, currentChainId,
   enterStoppingMode, exitStoppingMode, executionMode, autoExecuteMode,
   inputEl, setHistoryDraft, setHistoryIndex, vaultInput, getSessionToken, getDeviceId,
+  setCurrentChainId, CHAIN_NAMES, TESTNET_CHAINS_LIST,
 } from '/frontend/state.js';
-import { appendMessage } from '/frontend/chat-ui.js';
-import { getAiRequestParams, getSlippageBps, slippageOverrideKey } from '/frontend/settings.js';
+import { getAiRequestParams, getSlippageBps, slippageOverrideKey, applyTestnetState } from '/frontend/settings.js';
 import { openWalletPicker } from '/frontend/wallet.js';
 import { ensureOperatorSession } from '/frontend/session.js';
 import { ensureChatCredits } from '/frontend/payment-ui.js';
-import { handleChatResponse } from '/frontend/chat-transactions.js';
+import { refreshDelegationStatus, syncExecutionMode } from '/frontend/delegation-status.js';
+import { showTransactionModal } from '/frontend/tx-modal.js';
+import { fetchAgentBalance } from '/frontend/api.js';
 import { createConversation } from '/frontend/conversations.js';
 import { ConversationSidebar } from './conversations-ui.jsx';
+import { ChatMessage, SystemMessage } from './chat-output.jsx';
+import { cancelStoredOperation, executeStoredOperation } from './turn-actions.js';
 
 const ZERO_VAULT = '0x0000000000000000000000000000000000000000';
 const onboardingMarkup = chatEl.innerHTML;
-const THINKING_ID = 'thinking-indicator';
 
-function showThinking() {
-  if (document.getElementById(THINKING_ID)) return;
-  const indicator = document.createElement('div');
-  indicator.id = THINKING_ID;
-  indicator.className = 'msg system';
-  indicator.textContent = 'Analyzing...';
-  chatEl.appendChild(indicator);
-  chatEl.scrollTop = chatEl.scrollHeight;
-}
-
-function clearThinking() {
-  document.getElementById(THINKING_ID)?.remove();
-}
-
-function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
+function ChatBridge({ conversationId, initialMessage, onInitialSent, thinking, setThinking, notices, notify }) {
+  const [turnResponses, setTurnResponses] = useState({});
   const agent = useAgent({
     agent: 'RigoblockAgent',
     name: `chat:${conversationId}`,
@@ -50,9 +41,7 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
         isBrowserRequest: true,
         executionMode,
       };
-      if (localStorage.getItem(slippageOverrideKey()) === 'true') {
-        context.slippageBps = getSlippageBps();
-      }
+      if (localStorage.getItem(slippageOverrideKey()) === 'true') context.slippageBps = getSlippageBps();
       return {
         context,
         ...getAiRequestParams(),
@@ -60,39 +49,48 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
       };
     },
     onTurnEnd: async (event) => {
-      if (!event.replay) clearThinking();
-      if (event.outcome === 'completed' && !event.replay) {
-        await handleChatResponse(await agent.call('getBrowserResponse', [event.requestId]));
-      } else if (event.outcome === 'error' && !event.replay && event.error) {
-        appendMessage('system', event.error);
+      if (event.replay) return;
+      setThinking(false);
+      if (event.outcome === 'completed') {
+        try {
+          const response = await agent.call('getBrowserResponse', [event.requestId]);
+          setTurnResponses((current) => ({ ...current, [event.requestId]: response }));
+          if (response.chainSwitch) {
+            setCurrentChainId(response.chainSwitch);
+            const isTestnet = TESTNET_CHAINS_LIST.some((chain) => chain.id === response.chainSwitch);
+            document.getElementById('testnet-toggle').checked = isTestnet;
+            applyTestnetState(isTestnet);
+            localStorage.setItem('rigoblock_testnet', String(isTestnet));
+            notify(`Switched to ${CHAIN_NAMES[response.chainSwitch] || `chain ${response.chainSwitch}`}`);
+            await refreshDelegationStatus();
+          }
+          syncExecutionMode();
+        } catch (error) {
+          notify(error instanceof Error ? error.message : String(error));
+        }
+      } else if (event.outcome === 'error' && event.error) {
+        notify(event.error);
       }
     },
   });
-  const assistantCountAtSend = useRef(0);
 
   useEffect(() => {
-    if (agent.connectionError) {
-      agent.close();
-      appendMessage('system', 'Agent connection stopped. Your message was not sent. Reconnect and try again.');
-    }
+    let active = true;
+    agent.call('getBrowserResponses').then((responses) => {
+      if (active) setTurnResponses(responses);
+    }).catch((error) => notify(error instanceof Error ? error.message : String(error)));
+    return () => { active = false; };
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!agent.connectionError) return;
+    agent.close();
+    notify('Agent connection stopped. Your message was not sent. Reconnect and try again.');
   }, [agent.connectionError]);
 
   useEffect(() => {
-    const assistantMessages = chat.messages.filter((message) => message.role === 'assistant');
-    const latestAssistant = assistantMessages.at(-1);
-    if (assistantMessages.length > assistantCountAtSend.current &&
-      latestAssistant?.parts.some((part) => part.type === 'text' && part.text)) {
-      clearThinking();
-    }
-    chatEl.innerHTML = '';
-    for (const message of chat.messages) {
-      if (message.role !== 'user' && message.role !== 'assistant') continue;
-      for (const part of message.parts) {
-        if (part.type === 'text' && part.text) {
-          appendMessage(message.role, part.text);
-        }
-      }
-    }
+    const latestAssistant = chat.messages.filter((message) => message.role === 'assistant').at(-1);
+    if (latestAssistant?.parts.some((part) => part.type === 'text' && part.text)) setThinking(false);
     if (chat.messages.length === 0) window.updateOnboardingVisibility?.();
     chatEl.scrollTop = chatEl.scrollHeight;
   }, [chat.messages]);
@@ -111,11 +109,10 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
         openWalletPicker();
         return;
       }
-      assistantCountAtSend.current = chat.messages.filter((message) => message.role === 'assistant').length;
-      showThinking();
+      setThinking(true);
       await ensureOperatorSession();
       if (!(await ensureChatCredits())) {
-        clearThinking();
+        setThinking(false);
         return;
       }
       commandHistory.push(text);
@@ -125,29 +122,74 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent }) {
       inputEl.style.height = 'auto';
       await chat.sendMessage({ text });
     } catch (error) {
-      clearThinking();
-      appendMessage('system', error instanceof Error ? error.message : String(error));
+      setThinking(false);
+      notify(error instanceof Error ? error.message : String(error));
     }
   };
+  const sendRef = useRef(send);
+  sendRef.current = send;
 
   useEffect(() => {
-    window.addEventListener('rigoblock:send', send);
-    return () => window.removeEventListener('rigoblock:send', send);
-  }, [agent, chat.sendMessage, chat.isStreaming]);
+    const listener = () => sendRef.current();
+    window.addEventListener('rigoblock:send', listener);
+    return () => window.removeEventListener('rigoblock:send', listener);
+  }, []);
 
   useEffect(() => {
     if (!initialMessage) return;
     inputEl.value = initialMessage;
-    void send();
+    void sendRef.current();
     onInitialSent();
   }, [initialMessage]);
 
-  return null;
+  const persistExecution = async (requestId, execution) => {
+    const response = await agent.call('recordBrowserExecution', [requestId, execution]);
+    setTurnResponses((current) => ({ ...current, [requestId]: response }));
+    return response;
+  };
+  const execute = async (requestId, operationId, chainId) => {
+    const execution = await executeStoredOperation(operationId, chainId);
+    await persistExecution(requestId, execution);
+    await fetchAgentBalance(vaultInput.value.trim(), chainId).catch(() => null);
+  };
+  const cancel = async (requestId, operationId, chainId) => {
+    await cancelStoredOperation(operationId, chainId);
+    await persistExecution(requestId, { cancelled: true });
+  };
+
+  return createPortal(
+    <>
+      {chat.messages.filter((message) => message.role === 'user' || message.role === 'assistant').map((message) => {
+        const requestId = message.metadata?.rigoblock?.requestId;
+        return (
+          <ChatMessage
+            key={message.id}
+            message={message}
+            response={turnResponses[requestId]}
+            onExecute={(operationId, chainId) => execute(requestId, operationId, chainId)}
+            onCancel={(operationId, chainId) => cancel(requestId, operationId, chainId)}
+            onManual={showTransactionModal}
+            onSuggestion={(suggestion) => {
+              inputEl.value = suggestion;
+              void sendRef.current();
+            }}
+          />
+        );
+      })}
+      {notices.map((notice) => <SystemMessage key={notice.id}>{notice.text}</SystemMessage>)}
+      {thinking && <SystemMessage thinking>Analyzing…</SystemMessage>}
+    </>,
+    chatEl,
+  );
 }
 
 function App() {
   const [conversationId, setConversationId] = useState(null);
   const [initialMessage, setInitialMessage] = useState(null);
+  const [thinking, setThinking] = useState(false);
+  const [notices, setNotices] = useState([]);
+  const notify = (text) => setNotices((current) => [...current, { id: crypto.randomUUID(), text }]);
+
   useEffect(() => {
     const update = (event) => setConversationId(event.detail);
     const send = async () => {
@@ -159,18 +201,18 @@ function App() {
         return;
       }
       try {
-        showThinking();
+        setThinking(true);
         await ensureOperatorSession();
         if (!(await ensureChatCredits())) {
-          clearThinking();
+          setThinking(false);
           return;
         }
         const conversation = await createConversation({ title: text.slice(0, 60) });
         if (conversation) setInitialMessage(text);
-        else clearThinking();
+        else setThinking(false);
       } catch (error) {
-        clearThinking();
-        appendMessage('system', error instanceof Error ? error.message : String(error));
+        setThinking(false);
+        notify(error instanceof Error ? error.message : String(error));
       }
     };
     window.addEventListener('rigoblock:conversation', update);
@@ -180,17 +222,32 @@ function App() {
       window.removeEventListener('rigoblock:send', send);
     };
   }, [conversationId]);
+
   useEffect(() => {
-    if (!conversationId) {
-      chatEl.innerHTML = onboardingMarkup;
-      window.updateOnboardingVisibility?.();
-    }
+    if (conversationId) return;
+    chatEl.innerHTML = onboardingMarkup;
+    setNotices([]);
+    window.updateOnboardingVisibility?.();
   }, [conversationId]);
-  return conversationId ? <ChatBridge
-    conversationId={conversationId}
-    initialMessage={initialMessage}
-    onInitialSent={() => setInitialMessage(null)}
-  /> : null;
+
+  if (conversationId) {
+    return <ChatBridge
+      conversationId={conversationId}
+      initialMessage={initialMessage}
+      onInitialSent={() => setInitialMessage(null)}
+      thinking={thinking}
+      setThinking={setThinking}
+      notices={notices}
+      notify={notify}
+    />;
+  }
+  return createPortal(
+    <>
+      {notices.map((notice) => <SystemMessage key={notice.id}>{notice.text}</SystemMessage>)}
+      {thinking && <SystemMessage thinking>Analyzing…</SystemMessage>}
+    </>,
+    chatEl,
+  );
 }
 
 createRoot(document.getElementById('agent-status')).render(<App />);

@@ -296,6 +296,8 @@ export interface ChatResponse {
    * confirmation endpoint to execute the exact stored payload.
    */
   operationId?: string;
+  /** The operator cancelled the stored operation before broadcast. */
+  cancelled?: boolean;
   /** Reasoning trace emitted by the model during processing */
   reasoning?: string;
   /** Ordered list of models that produced this output (for hallucination tracking) */
