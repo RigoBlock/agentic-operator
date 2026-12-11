@@ -147,8 +147,8 @@ export interface SponsoredCallsResult {
 /**
  * Validate and normalize a callId returned by Alchemy's sendPreparedCalls.
  * Some Alchemy responses return a 64-byte identifier where only the last 32 bytes
- * are the actual UserOp hash. We keep both: callId (raw, for status polling) and
- * userOpHash (32-byte, for display and pending-tx storage).
+ * are the actual UserOp hash. Other bundle formats, including the 69-byte callId,
+ * are retained unchanged for status polling without inventing a UserOp hash.
  */
 export function normalizeCallId(raw: unknown): { callId: string; userOpHash?: Hex; warnings: string[] } {
   const warnings: string[] = [];
@@ -162,14 +162,16 @@ export function normalizeCallId(raw: unknown): { callId: string; userOpHash?: He
     warnings.push(`sendPreparedCalls returned non-hex id: ${raw.slice(0, 100)}`);
     return { callId, warnings };
   }
-  if (hexLen !== 64 && hexLen !== 128) {
-    warnings.push(`sendPreparedCalls returned unexpected callId length: ${hexLen} hex chars (expected 64 or 128): ${callId.slice(0, 20)}…${callId.slice(-8)}`);
+  if (hexLen !== 64 && hexLen !== 128 && hexLen !== 138) {
+    warnings.push(`sendPreparedCalls returned unexpected callId length: ${hexLen} hex chars (expected 64, 128, or 138): ${callId.slice(0, 20)}…${callId.slice(-8)}`);
   }
 
-  // The last 32 bytes are the canonical UserOp hash.
-  const userOpHash = hexLen === 128
-    ? `0x${callId.slice(-64)}` as Hex
-    : callId as Hex;
+  // Only the known 32-byte and 64-byte formats have a canonical UserOp hash.
+  const userOpHash = hexLen === 64
+    ? callId as Hex
+    : hexLen === 128
+      ? `0x${callId.slice(-64)}` as Hex
+      : undefined;
 
   return { callId, userOpHash, warnings };
 }

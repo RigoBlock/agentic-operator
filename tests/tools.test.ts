@@ -147,11 +147,11 @@ describe("SYSTEM_PROMPT", () => {
     expect(systemPrompt.toLowerCase()).toContain("delegation");
   });
 
-  it("instructs direct address retries and limits verification to exact names on the current chain", () => {
+  it("verifies and registers supplied token identifiers before retrying on the original chain", () => {
     const prompt = systemPrompt.toLowerCase();
-    expect(prompt).toContain("contract address, retry the original operation directly");
-    expect(prompt).toContain("use verify_token only for an exact coingecko name");
-    expect(prompt).toContain("always on the current chain");
+    expect(prompt).toContain("call verify_token with that exact name or contract address");
+    expect(prompt).toContain("verify and register it, then retry the original operation");
+    expect(prompt).toContain("on the original chain");
   });
 
   it("instructs the LLM to use get_tool_menu for tool-menu requests instead of answering from its own assumptions", () => {

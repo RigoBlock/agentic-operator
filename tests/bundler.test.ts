@@ -34,7 +34,7 @@ vi.mock("@aa-sdk/core", () => ({
   LocalAccountSigner: mockLocalAccountSigner,
 }));
 
-import { executeSponsoredCalls } from "../src/services/bundler.js";
+import { executeSponsoredCalls, normalizeCallId } from "../src/services/bundler.js";
 
 const AGENT_ACCOUNT = {
   address: "0xAgentWallet000000000000000000000000000000" as Address,
@@ -306,6 +306,14 @@ describe("executeSponsoredCalls waitForCallsStatus timeout", () => {
     expect(waitForCallsStatus).toHaveBeenCalledWith(
       expect.objectContaining({ pollingInterval: 1_000, timeout: 15_000 }),
     );
+  });
+
+  it("accepts Alchemy's 69-byte callId without warning or inventing a UserOp hash", () => {
+    const raw = `0x${"0".repeat(74)}${"1".repeat(64)}`;
+    const normalized = normalizeCallId(raw);
+    expect(normalized.callId).toBe(raw);
+    expect(normalized.userOpHash).toBeUndefined();
+    expect(normalized.warnings).toEqual([]);
   });
 
   it("logs a warning when sendPreparedCalls returns a non-standard callId length", async () => {

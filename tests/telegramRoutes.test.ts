@@ -58,7 +58,7 @@ vi.mock("../src/services/telegramPairing.js", () => ({
   verifyPairingCode: vi.fn(),
 }));
 
-import { handleTelegramAction, telegram } from "../src/routes/telegram.js";
+import { handleTelegramAction, handleTelegramPairing, telegram } from "../src/routes/telegram.js";
 
 const body = {
   operatorAddress: "0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c",
@@ -187,5 +187,48 @@ describe("Telegram transaction actions", () => {
     );
     expect(mocks.executeStoredSimulation).not.toHaveBeenCalled();
     expect(mocks.sendMessage).toHaveBeenCalledWith("token", 1, "❌ Transaction cancelled.");
+  });
+});
+
+
+describe("Telegram operator commands", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.sendMessage.mockResolvedValue({});
+    mocks.getTelegramUser.mockResolvedValue({
+      telegramUserId: 123,
+      operatorAddress: body.operatorAddress,
+      vaults: [{ address: body.vaultAddress, chainId: 137, name: "Vault", operatorAddress: body.operatorAddress }],
+      activeVaultIndex: 0,
+      authVersion: 3,
+    });
+  });
+
+  it("sets the Swap Shield override and confirms it without inference", async () => {
+    const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+    app.post("/messengers/telegram/webhook", async (c) => (await handleTelegramPairing(c)) ?? c.notFound());
+    const kv = { put: vi.fn(async () => undefined) };
+    const response = await app.request("/messengers/telegram/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "secret" },
+      body: JSON.stringify({
+        message: { text: "/swapshield 10%", chat: { id: 1 }, from: { id: 123 } },
+      }),
+    }, {
+      KV: kv,
+      TELEGRAM_BOT_TOKEN: "token",
+    } as any);
+
+    expect(response.status).toBe(200);
+    expect(kv.put).toHaveBeenCalledWith(
+      `swap-shield-tolerance:${body.operatorAddress.toLowerCase()}`,
+      "10",
+      { expirationTtl: 600 },
+    );
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      "token",
+      1,
+      expect.stringContaining("Swap Shield tolerance temporarily set to 10% for 10 minutes"),
+    );
   });
 });

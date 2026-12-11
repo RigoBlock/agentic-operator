@@ -19,6 +19,7 @@ import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
+import { handle_enable_swap_shield, handle_set_swap_shield_tolerance } from "../llm/handlers/settings.js";
 
 const telegram = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -30,10 +31,40 @@ export async function handleTelegramPairing(
   }>().catch(() => null);
   const message = update?.message;
   const text = message?.text?.trim();
-  if (!message || !message.from || !/^\/(?:start|pair)(?:@\w+)?(?:\s|$)/i.test(text || "")) return null;
+  const command = text?.match(/^\/(start|pair|swapshield)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
+  if (!message || !message.from || !command) return null;
   const secret = getWebhookSecret(c.env);
   if (c.req.header("x-telegram-bot-api-secret-token") !== secret) {
     return c.json({ error: "Unauthorized" }, 401);
+  }
+  if (command === "swapshield") {
+    const user = await getTelegramUser(c.env.KV, message.from.id);
+    const vault = user?.vaults[user.activeVaultIndex];
+    const operatorAddress = vault?.operatorAddress || user?.operatorAddress;
+    let responseText: string;
+    if (!vault || !operatorAddress) {
+      responseText = "Pair a vault from the Rigoblock web app before using Telegram.";
+    } else {
+      const tolerance = text!.replace(/^\/swapshield(?:@\w+)?\s*/i, "").trim();
+      try {
+        const context = {
+          vaultAddress: vault.address,
+          chainId: vault.chainId,
+          operatorAddress,
+          operatorVerified: true as const,
+          isBrowserRequest: false,
+          executionMode: "delegated" as const,
+        };
+        const result = tolerance.toLowerCase() === "reset"
+          ? await handle_enable_swap_shield(c.env, context, {}, "enable_swap_shield")
+          : await handle_set_swap_shield_tolerance(c.env, context, { tolerance }, "set_swap_shield_tolerance");
+        responseText = result.message;
+      } catch (error) {
+        responseText = sanitizeError(error instanceof Error ? error.message : "Internal error");
+      }
+    }
+    await sendMessage(c.env.TELEGRAM_BOT_TOKEN!, message.chat.id, escapeHtml(responseText));
+    return c.json({ ok: true });
   }
   const code = text!.match(/^\/(?:start|pair)(?:@\w+)?\s+([A-Z0-9]{6})(?:\s|$)/i)?.[1];
   let responseText: string;

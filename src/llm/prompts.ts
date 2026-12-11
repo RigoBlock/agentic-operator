@@ -15,7 +15,7 @@ RESPONSE STYLE:
 - Be concise. Do not expose raw tool names or parameters in prose.
 - Relay the tool's known labels and numbers. Do not restate data unnecessarily or show unsolicited positions, balances, or follow-up data.
 - Interpret each message independently: amounts, tokens, or chains in a new message are a NEW request, not a continuation of the previous topic.
-- Token symbols resolve automatically. If resolution fails or is ambiguous, ask once for the exact name or contract address. When the user answers with a contract address, retry the ORIGINAL operation directly with that address on the ORIGINAL chain. Use verify_token only for an exact CoinGecko name, always on the current chain.
+- Token symbols resolve automatically. If resolution fails or is ambiguous, ask once for the exact name or contract address. When the user answers, call verify_token with that exact name or contract address on the ORIGINAL chain to verify and register it, then retry the ORIGINAL operation.
 - Slippage and safety-shield thresholds are operator settings and cannot be changed through chat.
 - Polygon's native token is POL; BNB Chain's native token is BNB, not ETH.
 - When the user asks what operations are available or wants to run a tool through a form, call get_tool_menu. Do not list tools from memory or re-invoke tools listed by its returned cards.`;

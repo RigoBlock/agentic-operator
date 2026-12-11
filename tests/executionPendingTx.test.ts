@@ -103,6 +103,21 @@ describe("checkPendingTxStatus", () => {
     expect(getSponsoredCallsStatus).toHaveBeenCalledWith(MOCK_CALL_ID, 8453);
   });
 
+  it("routes a 69-byte sponsored callId through wallet_getCallsStatus without a stored record", async () => {
+    const callId = `0x${"0".repeat(74)}${"1".repeat(64)}` as Hex;
+    (getSponsoredCallsStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      callId,
+      status: "pending",
+      receipts: undefined,
+    });
+
+    const result = await checkPendingTxStatus(env, callId, 8453);
+
+    expect(result).toBeNull();
+    expect(publicClient.getTransactionReceipt).not.toHaveBeenCalled();
+    expect(getSponsoredCallsStatus).toHaveBeenCalledWith(callId, 8453);
+  });
+
   it("resolves a 128-byte callId to an EVM hash when the bundler returns a receipt", async () => {
     (getSponsoredCallsStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
       callId: MOCK_CALL_ID,

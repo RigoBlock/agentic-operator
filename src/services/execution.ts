@@ -721,8 +721,8 @@ export async function checkPendingTxForVault(
  * If a receipt is found, cleans up both the tx record and the per-vault index.
  *
  * The identifier is always one of two things:
- *   - an EVM transaction hash (64 bytes, 66 chars with 0x) for direct broadcasts;
- *   - an Alchemy sponsored callId (128 bytes, 130 chars with 0x) for sponsored tx.
+ *   - an EVM transaction hash (32 bytes, 66 chars with 0x) for direct broadcasts;
+ *   - an Alchemy sponsored callId (64 or 69 bytes) for sponsored tx.
  *
  * When we have a stored record, we know exactly which one it is (direct/sponsored),
  * so we never need to guess. When there is no stored record, we fall back to the
@@ -739,7 +739,7 @@ export async function checkPendingTxStatus(
   // Normalize to a lowercase 0x-prefixed string for consistent KV keys.
   const normalized = hash.toLowerCase().startsWith("0x") ? hash.toLowerCase() : `0x${hash.toLowerCase()}`;
   const isEvmHash = /^0x[0-9a-f]{64}$/.test(normalized);
-  const isCallId = /^0x[0-9a-f]{128}$/.test(normalized);
+  const isCallId = /^0x(?:[0-9a-f]{128}|[0-9a-f]{138})$/.test(normalized);
 
   let stored: ExecutionResult | null = null;
   try {

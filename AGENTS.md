@@ -124,8 +124,9 @@ the root `telegram-v2` agent. Think's native `conversation(event)` resolver load
 pairing and stores the active vault configuration in that exact sub-agent; turn setup
 does not depend on `ctx.messenger` or `getMessengerContext()`. `/start CODE` and
 `/pair CODE` perform deterministic, persistence-checked vault pairing; plain `/start`
-reports the actual KV-backed status
-without inference. Reset deletes that thread's sub-agent through the root agent. The
+reports the actual KV-backed status without inference. `/swapshield <pct>` and
+`/swapshield reset` are deterministic operator commands that update the paired operator's
+KV override and return its confirmation without inference. Reset deletes that thread's sub-agent through the root agent. The
 webhook transport is public, but Telegram chat and
 execution confirmations are not payment-exempt. Think preflights the paired operator's
 prefunded billing wallet, then signs, verifies, and settles actual usage through the same

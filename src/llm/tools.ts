@@ -146,7 +146,7 @@ export const TOOL_DEFINITIONS = [
       description:
         "Verify a token contract address on-chain, or an exact token name against CoinGecko, and register it for the current chain only. " +
         "Use this when a previous swap or quote failed because a token symbol could not be resolved or was ambiguous. " +
-        "A contract address supplied for a new operation can also be used directly without registration.",
+        "Verify and register the supplied identifier before retrying that failed operation on the same chain.",
       parameters: {
         type: "object",
         properties: {
