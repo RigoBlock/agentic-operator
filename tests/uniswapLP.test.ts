@@ -9,7 +9,18 @@
  *
  * Helper: pack tickLower into bits[31..8] and tickUpper into bits[55..32].
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../src/services/tokenResolver.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/tokenResolver.js")>(),
+  verifyAndRegisterContract: vi.fn(async () => "XAUT"),
+}));
+
+vi.mock("../src/services/rpcClient.js", () => ({
+  getRpcProvider: vi.fn(() => ({
+    readContract: vi.fn(async () => "XAUT"),
+  })),
+}));
 import { decodePositionInfo, buildBurnPositionTx, buildRemoveLiquidityTx, buildCollectFeesTx, computeSqrtPriceX96FromAmounts } from "../src/services/uniswapLP.js";
 import { Pool, Position, V4PositionManager } from "@uniswap/v4-sdk";
 import { Token, Percent } from "@uniswap/sdk-core";

@@ -137,6 +137,8 @@ export function initTokenResolver(kv: KVNamespace, apiKey?: string): void {
 export function clearTokenResolverCache(): void {
   memoryCache.clear();
   inFlight.clear();
+  contractVerifications.clear();
+  registrationWrites.clear();
 }
 
 function getMemoryCacheKey(chainId: number, symbol: string): string {
@@ -208,7 +210,23 @@ export async function registerVerifiedTokenAddress(
   await storeVerifiedCandidate(chainId, symbol, address, name);
 }
 
+const contractVerifications = new Map<string, Promise<string>>();
+
 export async function verifyAndRegisterContract(
+  chainId: number,
+  address: Address,
+  expectedSymbol?: string,
+): Promise<string> {
+  const key = `${chainId}:${address.toLowerCase()}:${expectedSymbol?.toUpperCase() ?? ""}`;
+  const existing = contractVerifications.get(key);
+  if (existing) return existing;
+  const verification = verifyAndRegisterContractUncached(chainId, address, expectedSymbol)
+    .finally(() => contractVerifications.delete(key));
+  contractVerifications.set(key, verification);
+  return verification;
+}
+
+async function verifyAndRegisterContractUncached(
   chainId: number,
   address: Address,
   expectedSymbol?: string,
@@ -225,14 +243,14 @@ export async function verifyAndRegisterContract(
     import("./rpcClient.js"),
     import("../abi/erc20.js"),
   ]);
-  let name: string;
   let symbol: string;
   try {
-    const client = getRpcProvider(chainId);
-    [name, symbol] = await Promise.all([
-      client.readContract({ address, abi: ERC20_ABI, functionName: "name", blockTag: "latest" }) as Promise<string>,
-      client.readContract({ address, abi: ERC20_ABI, functionName: "symbol", blockTag: "latest" }) as Promise<string>,
-    ]);
+    symbol = await getRpcProvider(chainId).readContract({
+      address,
+      abi: ERC20_ABI,
+      functionName: "symbol",
+      blockTag: "latest",
+    }) as string;
   } catch {
     throw new Error(`No readable ERC-20 contract was found at ${address} on chain ${chainId}.`);
   }
@@ -240,7 +258,7 @@ export async function verifyAndRegisterContract(
   if (expectedSymbol && symbol.toUpperCase() !== expectedSymbol.toUpperCase()) {
     throw new Error(`The contract reports symbol ${symbol}, not ${expectedSymbol.toUpperCase()}.`);
   }
-  await registerVerifiedTokenAddress(chainId, symbol, address, name || symbol);
+  await registerVerifiedTokenAddress(chainId, symbol, address, expectedSymbol || symbol);
   return symbol.toUpperCase();
 }
 
@@ -270,6 +288,27 @@ export async function getRegisteredTokenSymbol(
   return undefined;
 }
 
+const registrationWrites = new Map<string, Promise<void>>();
+
+async function storeCandidate(chainId: number, candidate: TokenCandidate): Promise<void> {
+  const key = getMemoryCacheKey(chainId, candidate.symbol);
+  const previous = (registrationWrites.get(key) ?? Promise.resolve()).catch(() => {});
+  const write = previous.then(async () => {
+    const existing = await getKvCandidates(chainId, candidate.symbol) ?? [];
+    const byAddress = new Map(existing.map((item) => [item.address.toLowerCase(), item] as const));
+    byAddress.set(candidate.address.toLowerCase(), candidate);
+    const merged = [...byAddress.values()];
+    memoryCache.set(key, merged);
+    await setKvCandidates(chainId, candidate.symbol, merged);
+  });
+  registrationWrites.set(key, write);
+  try {
+    await write;
+  } finally {
+    if (registrationWrites.get(key) === write) registrationWrites.delete(key);
+  }
+}
+
 async function storeVerifiedCandidate(
   chainId: number,
   symbol: string,
@@ -277,16 +316,13 @@ async function storeVerifiedCandidate(
   name: string,
 ): Promise<void> {
   const upper = symbol.toUpperCase();
-  const candidate: TokenCandidate = {
+  await storeCandidate(chainId, {
     address,
     name: name || upper,
     symbol: upper,
     chainId,
     source: "verified",
-  };
-  const cacheKey = getMemoryCacheKey(chainId, upper);
-  memoryCache.set(cacheKey, [candidate]);
-  await setKvCandidates(chainId, upper, [candidate]);
+  });
 }
 
 function pickSingleOrDisambiguate(
@@ -535,8 +571,6 @@ async function resolveTokenBySymbolNetwork(
   upper: string,
   platform: string,
 ): Promise<Address> {
-  const cacheKey = getMemoryCacheKey(chainId, upper);
-
   let coins: CoinGeckoSearchCoin[];
   try {
     coins = await searchCoinGecko(symbol);
@@ -615,7 +649,6 @@ async function resolveTokenBySymbolNetwork(
     chainId,
     source: "coingecko",
   };
-  memoryCache.set(cacheKey, [candidate]);
-  await setKvCandidates(chainId, upper, [candidate]);
+  await storeCandidate(chainId, candidate);
   return candidate.address;
 }

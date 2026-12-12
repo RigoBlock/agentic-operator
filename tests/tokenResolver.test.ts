@@ -290,6 +290,8 @@ describe("verifyAndRegisterContract", () => {
       Promise.resolve(functionName === "name" ? "Rigo Token" : "GRG"));
 
     await expect(verifyAndRegisterContract(137, address, "GRG")).resolves.toBe("GRG");
+    expect(mockReadContract).toHaveBeenCalledOnce();
+    expect(mockReadContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "symbol" }));
     expect(kv.put).toHaveBeenCalledWith(
       "tokens:137:GRG",
       expect.stringContaining(address),
@@ -310,5 +312,43 @@ describe("verifyAndRegisterContract", () => {
 
     await expect(verifyAndRegisterContract(137, address, "GRG")).rejects.toThrow("symbol OTHER, not GRG");
     expect(kv.put).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("same-symbol token registrations", () => {
+  beforeEach(() => {
+    clearTokenResolverCache();
+    mockReadContract.mockReset();
+  });
+
+  it("preserves distinct addresses and requires disambiguation instead of overwriting", async () => {
+    const kv = makeMockKv();
+    initTokenResolver(kv as unknown as KVNamespace);
+    const first = "0xBC0BEA8E634ec838a2a45F8A43E7E16Cd2a8BA99";
+    const second = "0x09188484e1ab980daef53a9755241d759c5b7d60";
+    await registerVerifiedTokenAddress(137, "GRG", first, "First GRG");
+    await registerVerifiedTokenAddress(137, "GRG", second, "Second GRG");
+
+    const candidates = JSON.parse(kv._store.get("tokens:137:GRG")!);
+    expect(candidates).toHaveLength(2);
+    expect(candidates.map((candidate: { address: string }) => candidate.address)).toEqual([first, second]);
+    await expect(resolveTokenBySymbol(137, "GRG")).rejects.toThrow(/Multiple tokens match "GRG"/);
+    await expect(getRegisteredTokenSymbol(137, first)).resolves.toBe("GRG");
+    await expect(getRegisteredTokenSymbol(137, second)).resolves.toBe("GRG");
+  });
+
+  it("deduplicates concurrent symbol verification RPC calls", async () => {
+    const kv = makeMockKv();
+    initTokenResolver(kv as unknown as KVNamespace);
+    const address = "0xBC0BEA8E634ec838a2a45F8A43E7E16Cd2a8BA99";
+    mockReadContract.mockImplementation(() => Promise.resolve("GRG"));
+
+    await Promise.all([
+      verifyAndRegisterContract(137, address, "GRG"),
+      verifyAndRegisterContract(137, address, "GRG"),
+    ]);
+
+    expect(mockReadContract).toHaveBeenCalledOnce();
   });
 });

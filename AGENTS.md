@@ -228,8 +228,9 @@ Code changes must follow these rules:
 Vault tools are `deploy_smart_pool`, allowance-aware `fund_pool` (approve→mint),
 `upgrade_pool`, and `update_nav`. `update_nav` stores a fresh on-chain reference NAV after
 rebalances; its preview matches the on-chain log. Token mappings are global per chain and
-symbol with a 30-day TTL. Direct contract addresses are verified once through the deterministic
-resolution path and reused by label and symbol lookups; they are not tied to a vault or operator.
+symbol with a 30-day TTL. Distinct addresses for the same symbol are preserved and require
+explicit disambiguation. Direct contract addresses are verified once with one `symbol()` RPC
+call and reused by label and symbol lookups; they are not tied to a vault or operator.
 
 ## Supported chains
 
