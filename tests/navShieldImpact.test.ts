@@ -149,6 +149,17 @@ describe("NAV Shield impact logic", () => {
     expect(result.reason).toContain("below the 24h baseline");
   });
 
+  it("honors a raised threshold when the trade remains below the 24h baseline", async () => {
+    setupClient(9000n, 8500n);
+    const kv = createMockKV({ unitaryValue: "10000", recordedAt: Date.now() });
+    const result = await checkNavImpact(
+      VAULT, SWAP_DATA, 0n, CHAIN_ID, undefined, kv, 20n,
+    );
+    expect(result.allowed).toBe(true);
+    expect(result.verified).toBe(true);
+    expect(result.dropPct).toBe("15.0000");
+  });
+
   it("allows trading in an empty vault (unitaryValue = 0)", async () => {
     setupClient(0n, 0n);
     const result = await checkNavImpact(

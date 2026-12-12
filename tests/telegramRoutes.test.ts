@@ -231,4 +231,32 @@ describe("Telegram operator commands", () => {
       expect.stringContaining("Swap Shield tolerance temporarily set to 10% for 10 minutes"),
     );
   });
+
+  it("sets the NAV Shield threshold and confirms it without inference", async () => {
+    const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+    app.post("/messengers/telegram/webhook", async (c) => (await handleTelegramPairing(c)) ?? c.notFound());
+    const kv = { put: vi.fn(async () => undefined) };
+    const response = await app.request("/messengers/telegram/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "secret" },
+      body: JSON.stringify({
+        message: { text: "/navshield 20%", chat: { id: 1 }, from: { id: 123 } },
+      }),
+    }, {
+      KV: kv,
+      TELEGRAM_BOT_TOKEN: "token",
+    } as any);
+
+    expect(response.status).toBe(200);
+    expect(kv.put).toHaveBeenCalledWith(
+      `nav-shield-pct:${body.operatorAddress.toLowerCase()}`,
+      "20",
+      { expirationTtl: 600 },
+    );
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      "token",
+      1,
+      expect.stringContaining("NAV Shield temporarily set to 20% for 10 minutes"),
+    );
+  });
 });

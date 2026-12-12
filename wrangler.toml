@@ -23,6 +23,12 @@ TELEGRAM_WEBHOOK_URL = "https://trader.rigoblock.com/messengers/telegram/webhook
 enabled = true
 invocation_logs = true
 
+[observability.traces]
+enabled = true
+
+[observability.agents]
+enabled = true
+
 # Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
 # (default: @cf/deepseek-ai/deepseek-v4.1-flash-1017) through agents/models/ai-sdk.
 # Bindings don't require an API token.

@@ -19,7 +19,13 @@ import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
-import { handle_enable_swap_shield, handle_set_swap_shield_tolerance } from "../llm/handlers/settings.js";
+import {
+  disable_nav_shield,
+  handle_enable_nav_shield,
+  handle_enable_swap_shield,
+  handle_set_nav_shield_threshold,
+  handle_set_swap_shield_tolerance,
+} from "../llm/handlers/settings.js";
 
 const telegram = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -31,13 +37,13 @@ export async function handleTelegramPairing(
   }>().catch(() => null);
   const message = update?.message;
   const text = message?.text?.trim();
-  const command = text?.match(/^\/(start|pair|swapshield)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
+  const command = text?.match(/^\/(start|pair|swapshield|navshield)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (!message || !message.from || !command) return null;
   const secret = getWebhookSecret(c.env);
   if (c.req.header("x-telegram-bot-api-secret-token") !== secret) {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  if (command === "swapshield") {
+  if (command === "swapshield" || command === "navshield") {
     const user = await getTelegramUser(c.env.KV, message.from.id);
     const vault = user?.vaults[user.activeVaultIndex];
     const operatorAddress = vault?.operatorAddress || user?.operatorAddress;
@@ -45,7 +51,7 @@ export async function handleTelegramPairing(
     if (!vault || !operatorAddress) {
       responseText = "Pair a vault from the Rigoblock web app before using Telegram.";
     } else {
-      const tolerance = text!.replace(/^\/swapshield(?:@\w+)?\s*/i, "").trim();
+      const value = text!.replace(/^\/(?:swapshield|navshield)(?:@\w+)?\s*/i, "").trim().toLowerCase();
       try {
         const context = {
           vaultAddress: vault.address,
@@ -55,9 +61,15 @@ export async function handleTelegramPairing(
           isBrowserRequest: false,
           executionMode: "delegated" as const,
         };
-        const result = tolerance.toLowerCase() === "reset"
-          ? await handle_enable_swap_shield(c.env, context, {}, "enable_swap_shield")
-          : await handle_set_swap_shield_tolerance(c.env, context, { tolerance }, "set_swap_shield_tolerance");
+        const result = command === "swapshield"
+          ? value === "reset"
+            ? await handle_enable_swap_shield(c.env, context, {}, "enable_swap_shield")
+            : await handle_set_swap_shield_tolerance(c.env, context, { tolerance: value }, "set_swap_shield_tolerance")
+          : value === "reset"
+            ? await handle_enable_nav_shield(c.env, context, {}, "enable_nav_shield")
+            : value === "disable"
+              ? await disable_nav_shield(c.env, context, {}, "disable_nav_shield")
+              : await handle_set_nav_shield_threshold(c.env, context, { threshold: value }, "set_nav_shield_threshold");
         responseText = result.message;
       } catch (error) {
         responseText = sanitizeError(error instanceof Error ? error.message : "Internal error");

@@ -1,6 +1,6 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, jsonSchema, tool, type LanguageModel, type ToolSet, type UIMessage } from "ai";
-import { Think, type Session, type TurnConfig, type TurnContext } from "@cloudflare/think";
+import { Think, type PrepareStepContext, type Session, type StepConfig, type TurnConfig, type TurnContext } from "@cloudflare/think";
 import { createCompactFunction } from "agents/sessions";
 import { createAI, type CloudflareLanguageModelId } from "agents/models/ai-sdk";
 import { callable } from "agents";
@@ -101,6 +101,13 @@ function textFromModelContent(content: unknown): string {
     )
     .map((part) => part.text)
     .join("");
+}
+
+function isOperationRequest(messages: PrepareStepContext["messages"]): boolean {
+  const latest = [...messages].reverse().find((message) => message.role === "user")?.content;
+  const text = textFromModelContent(latest).trim();
+  return /\b(swap|sell|buy|exchange|convert|trade|bridge|transfer|stake|unstake|deploy|fund|mint|close|increase|decrease|reduce|open|quote|wrap|unwrap|deposit|withdraw|cancel|claim|collect|long|short|check|get|list|show|view|refresh|update|sync|verify|retry|balance|positions?)\b/i.test(text)
+    || /^(?:yes|y|ok|okay|retry|go ahead|do it)[.!\s]*$/i.test(text);
 }
 
 function textFromParts(parts: Array<{ type: string }>): string {
@@ -362,6 +369,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
         };
       },
     };
+  }
+
+  override beforeStep(ctx: PrepareStepContext): StepConfig {
+    return { toolChoice: ctx.stepNumber === 0 && isOperationRequest(ctx.messages) ? "required" : "auto" };
   }
 
   override getTools(): ToolSet {

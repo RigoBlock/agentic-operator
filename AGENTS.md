@@ -126,7 +126,8 @@ does not depend on `ctx.messenger` or `getMessengerContext()`. `/start CODE` and
 `/pair CODE` perform deterministic, persistence-checked vault pairing; plain `/start`
 reports the actual KV-backed status without inference. `/swapshield <pct>` and
 `/swapshield reset` are deterministic operator commands that update the paired operator's
-KV override and return its confirmation without inference. Reset deletes that thread's sub-agent through the root agent. The
+KV override and return its confirmation without inference. `/navshield <pct>`, `/navshield
+reset`, and `/navshield disable` use the same deterministic confirmation path. Reset deletes that thread's sub-agent through the root agent. The
 webhook transport is public, but Telegram chat and
 execution confirmations are not payment-exempt. Think preflights the paired operator's
 prefunded billing wallet, then signs, verifies, and settles actual usage through the same
