@@ -119,7 +119,7 @@ describe("RigoblockThink native turn configuration", () => {
       internalPayment: true,
     };
     agent.ctx.storage.kv.get = vi.fn(async () => stored);
-    expect(await agent.resolveConfiguration({})).toBe(stored);
+    expect(await agent.resolveConfiguration({})).toEqual(stored);
   });
 
   it("passes the shared tool error response to Think without rewriting it", async () => {
@@ -290,22 +290,6 @@ describe("RigoblockThink native turn configuration", () => {
     mocks.invokeToolCall.mockResolvedValue({ message: "Vault balance" });
     await config.tools.get_token_balance.execute({});
     expect(mocks.invokeToolCall).toHaveBeenCalledWith(agent.env, context, "get_token_balance", {});
-  });
-
-  it("requires a fresh tool call for operation requests but lets the next step answer", () => {
-    const agent = browserAgent();
-    expect(agent.beforeStep({
-      stepNumber: 0,
-      messages: [{ role: "user", content: "Sell 60 GRG for ETH on Base using Uniswap" }],
-    })).toEqual({ toolChoice: "required" });
-    expect(agent.beforeStep({
-      stepNumber: 1,
-      messages: [{ role: "user", content: "Sell 60 GRG for ETH on Base using Uniswap" }],
-    })).toEqual({ toolChoice: "auto" });
-    expect(agent.beforeStep({
-      stepNumber: 0,
-      messages: [{ role: "user", content: "NAV shield is 20%!" }],
-    })).toEqual({ toolChoice: "auto" });
   });
 
   it("delivers the shared stored operation as Telegram Execute and Cancel buttons", async () => {

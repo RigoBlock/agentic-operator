@@ -4,7 +4,7 @@ import type { RequestContext } from "../src/types.js";
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
   getRpcProvider: vi.fn(),
-  registerVerifiedTokenAddress: vi.fn(),
+  verifyAndRegisterContract: vi.fn(),
   verifyAndRegisterToken: vi.fn(),
 }));
 
@@ -12,7 +12,7 @@ vi.mock("../src/services/rpcClient.js", () => ({
   getRpcProvider: mocks.getRpcProvider,
 }));
 vi.mock("../src/services/tokenResolver.js", () => ({
-  registerVerifiedTokenAddress: mocks.registerVerifiedTokenAddress,
+  verifyAndRegisterContract: mocks.verifyAndRegisterContract,
   verifyAndRegisterToken: mocks.verifyAndRegisterToken,
 }));
 
@@ -41,22 +41,19 @@ describe("verify_token chain-scoped verification", () => {
       chain: "ethereum",
     }, "verify_token");
 
-    expect(mocks.getRpcProvider).toHaveBeenCalledWith(8453);
-    expect(mocks.readContract).toHaveBeenCalledTimes(2);
-    expect(mocks.registerVerifiedTokenAddress).toHaveBeenCalledWith(8453, "GRG", ADDRESS, "Rigo Token");
+    expect(mocks.verifyAndRegisterContract).toHaveBeenCalledWith(8453, ADDRESS, "GRG");
     expect(mocks.verifyAndRegisterToken).not.toHaveBeenCalled();
     expect(result.message).toContain(`Verified GRG = ${ADDRESS} on Base`);
   });
 
   it("rejects a mismatched on-chain symbol without registering it", async () => {
-    mocks.readContract.mockImplementation(({ functionName }) =>
-      Promise.resolve(functionName === "name" ? "Other Token" : "OTHER"));
+    mocks.verifyAndRegisterContract.mockRejectedValue(new Error("The contract reports symbol OTHER, not GRG."));
 
     await expect(handle_verify_token({} as never, context, {
       symbol: "GRG",
       identifier: ADDRESS,
     }, "verify_token")).rejects.toThrow("reports symbol OTHER, not GRG");
-    expect(mocks.registerVerifiedTokenAddress).not.toHaveBeenCalled();
+    expect(mocks.verifyAndRegisterContract).toHaveBeenCalledWith(8453, ADDRESS, "GRG");
   });
 
   it("uses CoinGecko only for exact-name verification on the same current chain", async () => {

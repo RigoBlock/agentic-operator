@@ -350,7 +350,7 @@ export const STAKING_PROXY: Record<number, `0x${string}`> = {
   42161: "0xD495296510257DAdf0d74846a8307bf533a0fB48",
 };
 
-import { resolveTokenBySymbol } from "./services/tokenResolver.js";
+import { resolveTokenBySymbol, verifyAndRegisterContract } from "./services/tokenResolver.js";
 
 /**
  * Sanitise error messages before they reach the user or LLM.
@@ -405,7 +405,7 @@ export function getTokenSymbol(chainId: number, address: string): string | undef
 /**
  * Resolve a token symbol or address to a contract address.
  *
- * 1. If already a 0x address, return as-is
+ * 1. Verify and register direct contract addresses (native sentinels excluded)
  * 2. Check static TOKEN_MAP (fast, no network call)
  * 3. Fall back to CoinGecko dynamic lookup
  */
@@ -413,8 +413,11 @@ export async function resolveTokenAddress(
   chainId: number,
   symbolOrAddress: string,
 ): Promise<`0x${string}`> {
-  // If already an address, return as-is
   if (symbolOrAddress.startsWith("0x") && symbolOrAddress.length === 42) {
+    const lower = symbolOrAddress.toLowerCase();
+    if (lower !== "0x0000000000000000000000000000000000000000" && lower !== "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
+      await verifyAndRegisterContract(chainId, symbolOrAddress as `0x${string}`);
+    }
     return symbolOrAddress as `0x${string}`;
   }
 

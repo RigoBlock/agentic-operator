@@ -55,6 +55,8 @@ export interface Env {
   RIGOBLOCK_THINK?: DurableObjectNamespace<import("./agent/RigoblockThink.js").RigoblockThink>;
   /** Atomic rolling 24-hour inference budget per operator. */
   INFERENCE_BUDGET?: DurableObjectNamespace;
+  /** Strongly consistent per-operator shield overrides. */
+  SHIELD_SETTINGS?: DurableObjectNamespace<import("./services/shieldSettings.js").ShieldSettings>;
 
   // Cloudflare AI binding (configured in wrangler.toml [ai]) — runs Workers AI
   // and AI Gateway catalog models through agents/models/ai-sdk.

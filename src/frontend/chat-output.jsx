@@ -187,6 +187,11 @@ export function TurnArtifacts({ metadata, response, onExecute, onCancel, onManua
   );
 }
 
+function ToolActivity({ parts }) {
+  const active = parts.some((part) => part.type.startsWith('tool-') && ['input-streaming', 'input-available'].includes(part.state));
+  return active ? <div className="turn-status" role="status">Preparing the operation…</div> : null;
+}
+
 export function ChatMessage({ message, response, onExecute, onCancel, onManual, onSuggestion }) {
   const metadata = message.metadata?.rigoblock;
   const text = message.parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
@@ -194,6 +199,7 @@ export function ChatMessage({ message, response, onExecute, onCancel, onManual, 
   return (
     <article className={`msg ${message.role}`}>
       {text && <div className="msg-content">{message.role === 'assistant' ? <MarkdownContent text={text} /> : text}</div>}
+      {message.role === 'assistant' && <ToolActivity parts={message.parts} />}
       {message.role === 'assistant' && <TurnArtifacts metadata={metadata} response={response} onExecute={onExecute} onCancel={onCancel} onManual={onManual} />}
       {suggestions.length > 0 && (
         <div className="suggestion-chips">{suggestions.map((suggestion) => <button className="suggestion-chip" key={suggestion} onClick={() => onSuggestion(suggestion)}>{suggestion}</button>)}</div>

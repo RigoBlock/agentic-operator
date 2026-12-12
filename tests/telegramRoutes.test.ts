@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { AppVariables, Env } from "../src/types.js";
+import { createShieldSettingsNamespace } from "./shieldSettingsMock.js";
 
 const mocks = vi.hoisted(() => ({
   setWebhook: vi.fn(),
@@ -216,6 +217,7 @@ describe("Telegram operator commands", () => {
       }),
     }, {
       KV: kv,
+      SHIELD_SETTINGS: createShieldSettingsNamespace(kv as any, body.operatorAddress),
       TELEGRAM_BOT_TOKEN: "token",
     } as any);
 
@@ -244,6 +246,7 @@ describe("Telegram operator commands", () => {
       }),
     }, {
       KV: kv,
+      SHIELD_SETTINGS: createShieldSettingsNamespace(kv as any, body.operatorAddress),
       TELEGRAM_BOT_TOKEN: "token",
     } as any);
 

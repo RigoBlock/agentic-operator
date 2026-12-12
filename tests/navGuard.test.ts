@@ -18,7 +18,7 @@ import {
 import {
   handle_set_nav_shield_threshold,
   handle_enable_nav_shield,
-  disable_nav_shield,
+  handle_disable_nav_shield,
   handle_set_default_slippage,
   handle_set_default_sync_tolerance,
   handle_set_swap_shield_tolerance,
@@ -27,6 +27,7 @@ import {
 import {
 } from "../src/llm/client.js";
 import type { RequestContext } from "../src/types.js";
+import { createShieldSettingsNamespace } from "./shieldSettingsMock.js";
 
 // ── Mock KV namespace ──
 function createMockKV(): KVNamespace {
@@ -147,7 +148,7 @@ function makeCtx(overrides: Partial<RequestContext> = {}): RequestContext {
 }
 
 function makeEnv(kv: KVNamespace): any {
-  return { KV: kv, ALCHEMY_API_KEY: "test-key" };
+  return { KV: kv, SHIELD_SETTINGS: createShieldSettingsNamespace(kv, OPERATOR), ALCHEMY_API_KEY: "test-key" };
 }
 
 describe("Settings — operator-only restriction", () => {
@@ -182,10 +183,10 @@ describe("Settings — operator-only restriction", () => {
   it("allows direct disable via the dedicated helper", async () => {
     const env = makeEnv(kv);
     const ctx = makeCtx({ isBrowserRequest: true });
-    const result = await disable_nav_shield(env, ctx, {}, "disable_nav_shield");
-    expect(result.message).toContain("disabled");
+    const result = await handle_disable_nav_shield(env, ctx, {}, "disable_nav_shield");
+    expect(result.message).toContain("100%");
     expect(result.message).toContain("10 minutes");
-    expect(await getNavShieldThreshold(kv, OPERATOR)).toBe(0n);
+    expect(await getNavShieldThreshold(kv, OPERATOR)).toBe(100n);
   });
 
   it("returns a friendly NAV shield confirmation message", async () => {

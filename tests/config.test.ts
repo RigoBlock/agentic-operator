@@ -1,7 +1,12 @@
 /**
  * Config tests — chain resolution, token maps, RPC URLs, sanitization.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../src/services/tokenResolver.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/tokenResolver.js")>(),
+  verifyAndRegisterContract: vi.fn(async () => "GRG"),
+}));
 import { parseGwei } from "viem";
 import {
   getChain,

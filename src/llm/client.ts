@@ -7,7 +7,6 @@ import type {
   TransactionDraft,
 } from "../types.js";
 import {
-  getSwapShieldTolerance,
   getStoredSlippage,
   DEFAULT_SLIPPAGE_BPS,
   MIN_SLIPPAGE_BPS,
@@ -17,6 +16,7 @@ import {
   checkSwapPrice,
 } from "../services/swapShield.js";
 import { TOOL_HANDLER_REGISTRY } from "./handlers/index.js";
+import { getSwapShieldOverride } from "../services/shieldSettings.js";
 import {
   resolveTokenAddress,
   SUPPORTED_CHAINS,
@@ -377,9 +377,9 @@ export async function runSwapShield(
 ): Promise<{ warning?: string; metrics?: SwapShieldMetrics }> {
   // Check temporary tolerance override
   let maxDivergencePct: number | undefined;
-  if (isVerifiedOperatorContext(ctx) && env.KV) {
-    const tolerance = await getSwapShieldTolerance(
-      env.KV,
+  if (isVerifiedOperatorContext(ctx)) {
+    const tolerance = await getSwapShieldOverride(
+      env,
       ctx.operatorAddress,
     );
     if (tolerance !== null) {

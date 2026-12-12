@@ -19,15 +19,16 @@ globs = ["**/gmxSdkRuntime.js"]
 PUBLIC_ORIGIN = "https://trader.rigoblock.com"
 TELEGRAM_WEBHOOK_URL = "https://trader.rigoblock.com/messengers/telegram/webhook"
 
+[observability]
+enabled = true
+
 [observability.logs]
 enabled = true
 invocation_logs = true
 
 [observability.traces]
 enabled = true
-
-[observability.agents]
-enabled = true
+head_sampling_rate = 1
 
 # Cloudflare AI binding — runs Workers AI and AI Gateway catalog models
 # (default: @cf/deepseek-ai/deepseek-v4.1-flash-1017) through agents/models/ai-sdk.
@@ -68,6 +69,10 @@ class_name = "RigoblockThink"
 name = "INFERENCE_BUDGET"
 class_name = "InferenceBudget"
 
+[[durable_objects.bindings]]
+name = "SHIELD_SETTINGS"
+class_name = "ShieldSettings"
+
 [exports.PendingOperation]
 type = "durable-object"
 storage = "sqlite"
@@ -81,6 +86,10 @@ type = "durable-object"
 storage = "sqlite"
 
 [exports.InferenceBudget]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.ShieldSettings]
 type = "durable-object"
 storage = "sqlite"
 
@@ -160,3 +169,7 @@ class_name = "RigoblockThink"
 [[previews.durable_objects.bindings]]
 name = "INFERENCE_BUDGET"
 class_name = "InferenceBudget"
+
+[[previews.durable_objects.bindings]]
+name = "SHIELD_SETTINGS"
+class_name = "ShieldSettings"

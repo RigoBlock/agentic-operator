@@ -6,8 +6,6 @@ import type { Env, RequestContext } from "../../types.js";
 import type { ToolResult } from "../client.js";
 import {
   setStoredSlippage,
-  setSwapShieldTolerance,
-  clearSwapShieldTolerance,
   MIN_SLIPPAGE_BPS,
   MAX_SLIPPAGE_BPS,
 } from "../../services/swapShield.js";
@@ -17,12 +15,16 @@ import {
   MAX_SYNC_TOLERANCE_BPS,
 } from "../../services/crosschain.js";
 import {
-  setNavShieldThreshold,
-  clearNavShieldThreshold,
   DEFAULT_MAX_NAV_DROP_PCT,
   MIN_NAV_DROP_PCT,
   MAX_NAV_DROP_PCT,
 } from "../../services/navGuard.js";
+import {
+  setNavShieldOverride as setNavShieldThreshold,
+  clearNavShieldOverride as clearNavShieldThreshold,
+  setSwapShieldOverride as setSwapShieldTolerance,
+  clearSwapShieldOverride as clearSwapShieldTolerance,
+} from "../../services/shieldSettings.js";
 
 /**
  * Settings tools may only be invoked by authenticated vault operators.
@@ -181,7 +183,7 @@ export async function handle_set_swap_shield_tolerance(
     throw new Error("Invalid tolerance format. Use a number like '30%' or '30'.");
   }
   await setSwapShieldTolerance(
-    env.KV,
+    env,
     ctx.operatorAddress!,
     pct,
   );
@@ -204,7 +206,7 @@ export async function handle_enable_swap_shield(
   ensureOperatorOnly(ctx, toolName);
 
   await clearSwapShieldTolerance(
-    env.KV,
+    env,
     ctx.operatorAddress!,
   );
   return {
@@ -239,7 +241,7 @@ export async function handle_set_nav_shield_threshold(
     );
   }
 
-  await setNavShieldThreshold(env.KV, ctx.operatorAddress!, pct);
+  await setNavShieldThreshold(env, ctx.operatorAddress!, pct);
   return {
     message: (
       `🛡️ NAV Shield temporarily set to ${Number(pct)}% for 10 minutes. ` +
@@ -251,11 +253,10 @@ export async function handle_set_nav_shield_threshold(
 }
 
 /**
- * Temporarily disable the NAV shield for 10 minutes. This is intentionally NOT
- * exposed as an LLM tool — it may only be invoked by direct human action from
- * the web settings panel or the Telegram /navshield command.
+ * Temporarily set the NAV threshold to 100%, effectively disabling threshold
+ * blocks while retaining transaction simulation. Direct human action only.
  */
-export async function disable_nav_shield(
+export async function handle_disable_nav_shield(
   env: Env,
   ctx: RequestContext,
   _args: Record<string, unknown>,
@@ -263,12 +264,12 @@ export async function disable_nav_shield(
 ): Promise<ToolResult> {
   ensureOperatorOnly(ctx, toolName);
 
-  await setNavShieldThreshold(env.KV, ctx.operatorAddress!, 0n);
+  await setNavShieldThreshold(env, ctx.operatorAddress!, MAX_NAV_DROP_PCT);
   return {
     message: (
-      `🛡️ NAV Shield temporarily disabled for 10 minutes. ` +
-      `Vault unit-price checks will be skipped until the override expires.\n\n` +
-      `It will re-enable automatically at the default ${Number(DEFAULT_MAX_NAV_DROP_PCT)}% threshold. ` +
+      `🛡️ NAV Shield threshold temporarily set to ${Number(MAX_NAV_DROP_PCT)}% for 10 minutes. ` +
+      `Transaction simulation still runs, but no NAV drop can exceed that threshold.\n\n` +
+      `It will reset automatically to the default ${Number(DEFAULT_MAX_NAV_DROP_PCT)}% threshold. ` +
       `Say "reset NAV shield to default" to restore it immediately.`
     ),
   };
@@ -282,7 +283,7 @@ export async function handle_enable_nav_shield(
 ): Promise<ToolResult> {
   ensureOperatorOnly(ctx, toolName);
 
-  await clearNavShieldThreshold(env.KV, ctx.operatorAddress!);
+  await clearNavShieldThreshold(env, ctx.operatorAddress!);
   return {
     message: `✅ NAV Shield reset to default (${Number(DEFAULT_MAX_NAV_DROP_PCT)}%). Trades that would reduce the vault's unit price by more than ${Number(DEFAULT_MAX_NAV_DROP_PCT)}% will be blocked. Any temporary override has been cleared.`,
   };

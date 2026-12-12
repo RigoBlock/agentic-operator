@@ -20,7 +20,7 @@ import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
 import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
 import {
-  disable_nav_shield,
+  handle_disable_nav_shield,
   handle_enable_nav_shield,
   handle_enable_swap_shield,
   handle_set_nav_shield_threshold,
@@ -68,7 +68,7 @@ export async function handleTelegramPairing(
           : value === "reset"
             ? await handle_enable_nav_shield(c.env, context, {}, "enable_nav_shield")
             : value === "disable"
-              ? await disable_nav_shield(c.env, context, {}, "disable_nav_shield")
+              ? await handle_disable_nav_shield(c.env, context, {}, "disable_nav_shield")
               : await handle_set_nav_shield_threshold(c.env, context, { threshold: value }, "set_nav_shield_threshold");
         responseText = result.message;
       } catch (error) {

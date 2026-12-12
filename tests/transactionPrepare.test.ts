@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { encodeFunctionData, encodeFunctionResult, type Address, type Hex } from "viem";
 import { RIGOBLOCK_VAULT_ABI } from "../src/abi/rigoblockVault.js";
+import { createShieldSettingsNamespace } from "./shieldSettingsMock.js";
 
 const mockGetRpcProvider = vi.hoisted(() => vi.fn());
 const mockEstimateGas = vi.hoisted(() => vi.fn());
@@ -47,12 +48,18 @@ function makeKV(navShieldValue: string | null): KVNamespace {
     store.set(`nav-shield-pct:${OPERATOR.toLowerCase()}`, navShieldValue);
   }
   return {
+    SHIELD_SETTINGS: createShieldSettingsNamespace({ get: async (k: string) => store.get(k) ?? null, put: async (k: string, v: string) => { store.set(k, v); }, delete: async (k: string) => { store.delete(k); } } as unknown as KVNamespace, OPERATOR),
     get: async (k: string) => store.get(k) ?? null,
     put: async () => {},
     delete: async () => {},
     list: async () => ({ keys: [], list_complete: true, cursor: undefined }),
     getWithMetadata: async () => ({ value: null, metadata: null }),
   } as unknown as KVNamespace;
+}
+
+function makeEnv(navShieldValue: string | null) {
+  const kv = makeKV(navShieldValue) as KVNamespace & { SHIELD_SETTINGS: unknown };
+  return { KV: kv, SHIELD_SETTINGS: kv.SHIELD_SETTINGS } as any;
 }
 
 const mockReadContract = vi.hoisted(() => vi.fn());
@@ -88,7 +95,7 @@ describe("prepareTransaction with NAV shield disabled", () => {
     };
 
     const result = await prepareTransaction(
-      { KV: makeKV("0") } as any,
+      makeEnv("0"),
       {
         vaultAddress: VAULT,
         chainId: CHAIN_ID,
@@ -141,7 +148,7 @@ describe("prepareTransaction with NAV shield disabled", () => {
     });
 
     const result = await prepareTransaction(
-      { KV: makeKV(null) } as any,
+      makeEnv(null),
       {
         vaultAddress: VAULT,
         chainId: CHAIN_ID,
@@ -158,6 +165,29 @@ describe("prepareTransaction with NAV shield disabled", () => {
     expect(result.tx.maxPriorityFeePerGas).not.toBe("0x0");
     expect(result.warning).toBeUndefined();
     expect(result.tx.navShieldChecked).toBe(true);
+  });
+  it("reports a NAV simulation failure separately from a threshold block", async () => {
+    mockGetRpcProvider.mockReturnValue({
+      ...makePublicClient(),
+      call: vi.fn(async () => { throw new Error("RPC unavailable"); }),
+    });
+    await expect(prepareTransaction(
+      makeEnv(null),
+      {
+        vaultAddress: VAULT,
+        chainId: CHAIN_ID,
+        operatorAddress: OPERATOR,
+        operatorVerified: true,
+        executionMode: "manual",
+      },
+      {
+        to: VAULT,
+        data: "0x12345678" as Hex,
+        value: "0x0" as Hex,
+        chainId: CHAIN_ID,
+        description: "Swap",
+      },
+    )).rejects.toMatchObject({ code: "PREPARATION_FAILED" });
   });
 });
 
@@ -202,7 +232,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
       enabled: true, agentAddress: AGENT, sponsoredGas: false,
     } as never);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(AGENT);
     // Estimation is pinned to an explicit block tag — a bare eth_estimateGas
@@ -216,7 +246,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
     const { getChainDelegation } = await import("../src/services/delegation.js");
     vi.mocked(getChainDelegation).mockResolvedValue(null);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(OPERATOR);
     expect(mockEstimateGas).toHaveBeenCalledWith(
@@ -229,7 +259,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
     vi.mocked(getChainDelegation).mockResolvedValue(null);
 
     await expect(
-      prepareTransaction({ KV: makeKV("0") } as any, { ...delegatedCtx, operatorAddress: undefined }, draft),
+      prepareTransaction(makeEnv("0"), { ...delegatedCtx, operatorAddress: undefined }, draft),
     ).rejects.toMatchObject({ code: "DELEGATION_NOT_ACTIVE_ON_CHAIN" });
   });
 
@@ -246,7 +276,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
     } as never);
 
     const result = await prepareTransaction(
-      { KV: makeKV("0") } as any,
+      makeEnv("0"),
       { ...delegatedCtx, chainId: HYPER_EVM }, // UI active chain: HyperEVM
       { ...draft, chainId: 42161, description: "GMX order" }, // tool tx on Arbitrum
     );
@@ -275,7 +305,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
     // On-chain: the primary delegatee (sca) holds the delegable selector.
     vi.mocked(getAgentDelegatedSelectors).mockResolvedValue(["0x12345678"] as never);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(SCA);
     // KV heal: config merged + chain marked so /api/delegation/execute and the
@@ -296,7 +326,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
     } as never);
     vi.mocked(getAgentDelegatedSelectors).mockResolvedValue([] as never);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(OPERATOR);
   });
@@ -309,7 +339,7 @@ describe("prepareTransaction delegated executor selection (per-chain)", () => {
       enabled: false, agentAddress: AGENT,
     } as never);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(OPERATOR);
     expect(getAgentDelegatedSelectors).not.toHaveBeenCalled();
@@ -375,7 +405,7 @@ describe("prepareTransaction NAV-shield sender selection (auth security)", () =>
 
   it("uses the verified operator as the NAV simulation sender without an on-chain owner read", async () => {
     const result = await prepareTransaction(
-      { KV: makeKV(null) } as any,
+      makeEnv(null),
       {
         vaultAddress: VAULT,
         chainId: CHAIN_ID,
@@ -405,7 +435,7 @@ describe("prepareTransaction NAV-shield sender selection (auth security)", () =>
     // ON-CHAIN owner, never from the caller-supplied address — a spoofed
     // operatorAddress must not influence `from` of the simulation.
     const result = await prepareTransaction(
-      { KV: makeKV(null) } as any,
+      makeEnv(null),
       {
         vaultAddress: VAULT,
         chainId: CHAIN_ID,
@@ -485,7 +515,7 @@ describe("prepareTransaction TRADE_REVERTS still estimates gas (regression)", ()
     mockTradeRevertingNavShield();
 
     const result = await prepareTransaction(
-      { KV: makeKV(null) } as any,
+      makeEnv(null),
       {
         vaultAddress: VAULT,
         chainId: CHAIN_ID,
@@ -510,7 +540,7 @@ describe("prepareTransaction TRADE_REVERTS still estimates gas (regression)", ()
 
     await expect(
       prepareTransaction(
-        { KV: makeKV(null) } as any,
+        makeEnv(null),
         {
           vaultAddress: VAULT,
           chainId: CHAIN_ID,
@@ -529,7 +559,7 @@ describe("prepareTransaction TRADE_REVERTS still estimates gas (regression)", ()
 
     await expect(
       prepareTransaction(
-        { KV: makeKV(null) } as any,
+        makeEnv(null),
         {
           vaultAddress: VAULT,
           chainId: CHAIN_ID,
@@ -590,7 +620,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
   it("uses the sca address as from with a deterministic gas limit when sponsored is ON and sca is stored", async () => {
     await mockDelegation(SCA, true);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(SCA);
     expect(mockEstimateGas).toHaveBeenCalledWith(
@@ -603,7 +633,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
   it("uses the agent EOA when sponsored is OFF even with a stored sca", async () => {
     await mockDelegation(SCA, false);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(AGENT);
     expect(mockEstimateGas).toHaveBeenCalledWith(
@@ -617,7 +647,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
     await mockDelegation(undefined, true);
 
     await expect(
-      prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft),
+      prepareTransaction(makeEnv("0"), delegatedCtx, draft),
     ).rejects.toMatchObject({
       code: "PREPARATION_FAILED",
       message: expect.stringContaining("run 'Update' for HyperEVM once"),
@@ -628,7 +658,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
   it("uses the agent EOA when no sca is stored and sponsored is OFF", async () => {
     await mockDelegation(undefined, false);
 
-    const result = await prepareTransaction({ KV: makeKV("0") } as any, delegatedCtx, draft);
+    const result = await prepareTransaction(makeEnv("0"), delegatedCtx, draft);
 
     expect(result.tx.from).toBe(AGENT);
     expect(mockEstimateGas).toHaveBeenCalledWith(
@@ -640,7 +670,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
     await mockDelegation(SCA, true);
 
     const result = await prepareTransaction(
-      { KV: makeKV("0") } as any,
+      makeEnv("0"),
       delegatedCtx,
       { ...draft, to: "0xdddddddddddddddddddddddddddddddddddddddd" as Address, description: "Across deposit" },
     );
@@ -655,7 +685,7 @@ describe("prepareTransaction HyperEVM (999) sma-b executor selection", () => {
     await mockDelegation(SCA, true);
 
     const result = await prepareTransaction(
-      { KV: makeKV("0") } as any,
+      makeEnv("0"),
       delegatedCtx,
       { ...draft, chainId: 42161, description: "GMX order" },
     );

@@ -45,11 +45,12 @@ import { validateEnvironmentConfig } from "./services/devMode.js";
 import type { Address } from "viem";
 import { PendingOperation } from "./services/pendingOperation.js";
 import { InferenceBudget } from "./services/inferenceBudget.js";
+import { ShieldSettings } from "./services/shieldSettings.js";
 import { RigoblockThink } from "./agent/RigoblockThink.js";
 import { ThinkMessengerStateAgent } from "@cloudflare/think/messengers";
 import { getAgentByName, routeAgentRequest } from "agents";
 
-export { PendingOperation, InferenceBudget, RigoblockThink, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
+export { PendingOperation, InferenceBudget, ShieldSettings, RigoblockThink, RigoblockThink as RigoblockAgent, ThinkMessengerStateAgent };
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 

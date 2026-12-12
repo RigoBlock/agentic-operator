@@ -24,6 +24,7 @@ vi.mock("../src/services/auth.js", () => ({
 }));
 
 import { settings } from "../src/routes/settings.js";
+import { createShieldSettingsNamespace } from "./shieldSettingsMock.js";
 
 function createMockKV(): KVNamespace {
   const store = new Map<string, string>();
@@ -34,6 +35,15 @@ function createMockKV(): KVNamespace {
     list: vi.fn(),
     getWithMetadata: vi.fn(),
   } as unknown as KVNamespace;
+}
+
+function testEnv() {
+  const kv = createMockKV();
+  return {
+    KV: kv,
+    SHIELD_SETTINGS: createShieldSettingsNamespace(kv, baseBody.operatorAddress),
+    ALCHEMY_API_KEY: "test",
+  };
 }
 
 function createApp() {
@@ -65,7 +75,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ slippage: "0.5%" }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(401);
     const body = (await res.json()) as any;
@@ -81,7 +91,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, slippage: "0.5%" }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
@@ -98,7 +108,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, tolerance: "30%" }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
@@ -115,7 +125,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, reset: true }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
@@ -132,7 +142,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, threshold: "15%" }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
@@ -140,7 +150,7 @@ describe("Settings routes", () => {
     expect(body.message).toContain("15%");
   });
 
-  it("disables NAV-shield via /api/settings/nav-shield with threshold 0", async () => {
+  it("sets NAV-shield to 100% via /api/settings/nav-shield with threshold 0", async () => {
     const app = createApp();
     const res = await app.request(
       "/api/settings/nav-shield",
@@ -149,12 +159,12 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, threshold: "0" }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     expect(body.ok).toBe(true);
-    expect(body.message).toContain("disabled");
+    expect(body.message).toContain("100%");
   });
 
   it("resets NAV-shield via /api/settings/nav-shield", async () => {
@@ -166,7 +176,7 @@ describe("Settings routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...baseBody, reset: true }),
       },
-      { KV: createMockKV(), ALCHEMY_API_KEY: "test" },
+      testEnv(),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { initTokenResolver, resolveTokenBySymbol, verifyAndRegisterToken, clearTokenResolverCache, getRegisteredTokenSymbol, registerVerifiedTokenAddress } from "../src/services/tokenResolver.js";
+import { initTokenResolver, resolveTokenBySymbol, verifyAndRegisterToken, clearTokenResolverCache, getRegisteredTokenSymbol, registerVerifiedTokenAddress, verifyAndRegisterContract } from "../src/services/tokenResolver.js";
+
+const { mockReadContract } = vi.hoisted(() => ({ mockReadContract: vi.fn() }));
+vi.mock("../src/services/rpcClient.js", () => ({
+  getRpcProvider: vi.fn(() => ({ readContract: mockReadContract })),
+}));
 
 function makeMockKv() {
   const store = new Map<string, string>();
@@ -267,5 +272,43 @@ describe("CoinGecko API resilience", () => {
 
     expect(addr1).toBe(addr2);
     expect(callCount).toBe(2); // one shared search + one shared detail
+  });
+});
+
+
+describe("verifyAndRegisterContract", () => {
+  beforeEach(() => {
+    clearTokenResolverCache();
+    mockReadContract.mockReset();
+  });
+
+  it("verifies any ERC-20 address once and reuses its registered symbol", async () => {
+    const kv = makeMockKv();
+    initTokenResolver(kv as unknown as KVNamespace);
+    const address = "0xBC0BEA8E634ec838a2a45F8A43E7E16Cd2a8BA99";
+    mockReadContract.mockImplementation(({ functionName }) =>
+      Promise.resolve(functionName === "name" ? "Rigo Token" : "GRG"));
+
+    await expect(verifyAndRegisterContract(137, address, "GRG")).resolves.toBe("GRG");
+    expect(kv.put).toHaveBeenCalledWith(
+      "tokens:137:GRG",
+      expect.stringContaining(address),
+      { expirationTtl: 30 * 24 * 60 * 60 },
+    );
+
+    mockReadContract.mockClear();
+    await expect(verifyAndRegisterContract(137, address, "GRG")).resolves.toBe("GRG");
+    expect(mockReadContract).not.toHaveBeenCalled();
+  });
+
+  it("rejects a symbol mismatch without storing the mapping", async () => {
+    const kv = makeMockKv();
+    initTokenResolver(kv as unknown as KVNamespace);
+    const address = "0xBC0BEA8E634ec838a2a45F8A43E7E16Cd2a8BA99";
+    mockReadContract.mockImplementation(({ functionName }) =>
+      Promise.resolve(functionName === "name" ? "Other Token" : "OTHER"));
+
+    await expect(verifyAndRegisterContract(137, address, "GRG")).rejects.toThrow("symbol OTHER, not GRG");
+    expect(kv.put).not.toHaveBeenCalled();
   });
 });

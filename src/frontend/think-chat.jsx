@@ -33,7 +33,7 @@ function ChatBridge({ conversationId, initialMessage, onInitialSent, thinking, s
   });
   const chat = useAgentChat({
     agent,
-    experimental_throttle: 50,
+    experimental_throttle: 0,
     body: () => {
       const context = {
         vaultAddress: vaultInput.value.trim() || ZERO_VAULT,

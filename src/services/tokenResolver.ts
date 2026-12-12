@@ -208,6 +208,42 @@ export async function registerVerifiedTokenAddress(
   await storeVerifiedCandidate(chainId, symbol, address, name);
 }
 
+export async function verifyAndRegisterContract(
+  chainId: number,
+  address: Address,
+  expectedSymbol?: string,
+): Promise<string> {
+  const registered = await getRegisteredTokenSymbol(chainId, address);
+  if (registered) {
+    if (expectedSymbol && registered.toUpperCase() !== expectedSymbol.toUpperCase()) {
+      throw new Error(`The registered contract reports symbol ${registered}, not ${expectedSymbol.toUpperCase()}.`);
+    }
+    return registered;
+  }
+
+  const [{ getRpcProvider }, { ERC20_ABI }] = await Promise.all([
+    import("./rpcClient.js"),
+    import("../abi/erc20.js"),
+  ]);
+  let name: string;
+  let symbol: string;
+  try {
+    const client = getRpcProvider(chainId);
+    [name, symbol] = await Promise.all([
+      client.readContract({ address, abi: ERC20_ABI, functionName: "name", blockTag: "latest" }) as Promise<string>,
+      client.readContract({ address, abi: ERC20_ABI, functionName: "symbol", blockTag: "latest" }) as Promise<string>,
+    ]);
+  } catch {
+    throw new Error(`No readable ERC-20 contract was found at ${address} on chain ${chainId}.`);
+  }
+  if (!symbol) throw new Error(`The contract at ${address} did not return an ERC-20 symbol.`);
+  if (expectedSymbol && symbol.toUpperCase() !== expectedSymbol.toUpperCase()) {
+    throw new Error(`The contract reports symbol ${symbol}, not ${expectedSymbol.toUpperCase()}.`);
+  }
+  await registerVerifiedTokenAddress(chainId, symbol, address, name || symbol);
+  return symbol.toUpperCase();
+}
+
 export async function getRegisteredTokenSymbol(
   chainId: number,
   address: string,

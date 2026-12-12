@@ -24,7 +24,8 @@ import {
 } from "./delegation.js";
 import { createAgentWallet, markChainDelegated } from "./agentWallet.js";
 import { RIGOBLOCK_VAULT_ABI } from "../abi/rigoblockVault.js";
-import { checkNavImpact, getNavShieldThreshold } from "./navGuard.js";
+import { checkNavImpact } from "./navGuard.js";
+import { getNavShieldOverride } from "./shieldSettings.js";
 import { getRpcProvider } from "./rpcClient.js";
 import { getScaAddress } from "./scaAccount.js";
 import { ExecutionError } from "./executionError.js";
@@ -241,8 +242,8 @@ export async function prepareTransaction(
   let navRevertWarning: string | undefined;
 
   if (isVaultTarget) {
-    const storedNavThreshold = env.KV && ctx.operatorAddress
-      ? await getNavShieldThreshold(env.KV, ctx.operatorAddress)
+    const storedNavThreshold = ctx.operatorAddress
+      ? await getNavShieldOverride(env, ctx.operatorAddress)
       : null;
 
     const navResult = await checkNavImpact(
@@ -263,10 +264,15 @@ export async function prepareTransaction(
       if (navResult.code === "TRADE_REVERTS") {
         navRevertWarning = `⚠️ Simulation warning: ${navResult.reason || "the transaction would revert on-chain"}`;
         tx.revertWarning = navRevertWarning;
-      } else {
+      } else if (navResult.code === "BLOCKED") {
         throw new ExecutionError(
           navResult.reason || "Trade blocked by NAV protection — would reduce unit price too much",
           "NAV_SHIELD_BLOCKED",
+        );
+      } else {
+        throw new ExecutionError(
+          navResult.reason || "Could not verify the vault's NAV impact",
+          "PREPARATION_FAILED",
         );
       }
     }

@@ -126,8 +126,11 @@ does not depend on `ctx.messenger` or `getMessengerContext()`. `/start CODE` and
 `/pair CODE` perform deterministic, persistence-checked vault pairing; plain `/start`
 reports the actual KV-backed status without inference. `/swapshield <pct>` and
 `/swapshield reset` are deterministic operator commands that update the paired operator's
-KV override and return its confirmation without inference. `/navshield <pct>`, `/navshield
-reset`, and `/navshield disable` use the same deterministic confirmation path. Reset deletes that thread's sub-agent through the root agent. The
+operator-scoped `ShieldSettings` Durable Object, returning its confirmation without inference.
+Web settings and tool checks use the same strongly consistent object;
+the chat agent has no shield-setting API. `/navshield <pct>`,
+`/navshield reset`, and `/navshield disable` use the same deterministic confirmation path;
+disable sets 100% and retains transaction simulation. Reset deletes that thread's sub-agent through the root agent. The
 webhook transport is public, but Telegram chat and
 execution confirmations are not payment-exempt. Think preflights the paired operator's
 prefunded billing wallet, then signs, verifies, and settles actual usage through the same
@@ -224,7 +227,9 @@ Code changes must follow these rules:
 
 Vault tools are `deploy_smart_pool`, allowance-aware `fund_pool` (approve→mint),
 `upgrade_pool`, and `update_nav`. `update_nav` stores a fresh on-chain reference NAV after
-rebalances; its preview matches the on-chain log.
+rebalances; its preview matches the on-chain log. Token mappings are global per chain and
+symbol with a 30-day TTL. Direct contract addresses are verified once through the deterministic
+resolution path and reused by label and symbol lookups; they are not tied to a vault or operator.
 
 ## Supported chains
 
