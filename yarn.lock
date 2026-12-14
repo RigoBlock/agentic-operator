@@ -4134,10 +4134,10 @@ hmac-drbg@^1.0.1:
     minimalistic-assert "^1.0.0"
     minimalistic-crypto-utils "^1.0.1"
 
-hono@^4.13.16:
-  version "4.13.23"
-  resolved "https://registry.yarnpkg.com/hono/-/hono-4.13.23.tgz#de26c7b53684a338cf688046f5db346cf8da3432"
-  integrity sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==
+hono@^5.0.1:
+  version "5.0.1"
+  resolved "https://registry.yarnpkg.com/hono/-/hono-5.0.1.tgz#3006272f132f89203a6042041af5a89faee9b1ff"
+  integrity sha512-siurwv4W+0FS3eK2HSrvq01HB3HPC4dQCKtjiKVArZfCFgZldKjAqjrSJwjGTFY3oDjOrholT29hcV/VzMiiWw==
 
 html-encoding-sniffer@^7.0.0:
   version "7.0.0"
