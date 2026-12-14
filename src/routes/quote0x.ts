@@ -39,7 +39,7 @@ quote0x.get("/", async (c) => {
   }
 
   // Build upstream URL — pass query params verbatim, no stripping
-  const upstreamUrl = `${ZEROX_API_URL}/swap/allowance-holder/quote?${new URLSearchParams(c.req.query()).toString()}`;
+  const upstreamUrl = `${ZEROX_API_URL}/swap/allowance-holder/quote${new URL(c.req.url).search}`;
 
   let upstreamRes: Response;
   try {
@@ -75,9 +75,7 @@ quote0x.get("/", async (c) => {
     const chainId = Number(query.chainId);
     const tokenIn = (query.sellToken || "") as Address;
     const tokenOut = (query.buyToken || "") as Address;
-    const amountIn = isExactInput
-      ? query.sellAmount
-      : String(data.estimatedNetSellAmount || data.maxSellAmount || data.sellAmount || "0");
+    const amountIn = query.sellAmount || String(data.estimatedNetSellAmount || data.maxSellAmount || data.sellAmount || "0");
     const dexExpectedOut = String(data.buyAmount || "0");
     try {
       enrichment = await getOracleSwapMetrics(
