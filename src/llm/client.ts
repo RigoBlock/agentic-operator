@@ -85,6 +85,10 @@ export const OPERATOR_VERIFIED_TOOLS = new Set<string>([
   "create_nav_sync",
   "list_nav_syncs",
   "cancel_nav_sync",
+  // TWAP: operator-private schedules and autonomous delegated execution
+  "create_twap_order",
+  "cancel_twap_order",
+  "list_twap_orders",
   // Delegation management: these trigger server-side mutations (CDP wallet creation,
   // KV writes) before the user signs — require ownership proof to prevent abuse.
   "setup_delegation",
@@ -130,8 +134,6 @@ export const VAULT_TX_TOOLS = new Set<string>([
   "grg_unstake",
   "grg_end_epoch",
   "grg_claim_rewards",
-  "create_twap_order",
-  "cancel_twap_order",
 ]);
 
 export function txActionLine(ctx: Pick<RequestContext, "executionMode">): string {

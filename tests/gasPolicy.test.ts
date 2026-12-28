@@ -398,6 +398,8 @@ describe("gasPolicy webhook — HyperEVM (999) sma-b sender", () => {
       },
     }));
     return {
+      ALCHEMY_GAS_POLICY_ID: "test-policy",
+      ALCHEMY_GAS_WEBHOOK_SIGNING_KEY: "test-signing-key",
       KV: {
         get: async (k: string) => store.get(k) ?? null,
         put: async (k: string, v: string) => { store.set(k, v); },
@@ -424,12 +426,25 @@ describe("gasPolicy webhook — HyperEVM (999) sma-b sender", () => {
     };
   }
 
-  async function postWebhook(env: Env, body: unknown) {
+  async function postWebhook(env: Env, body: unknown, signature?: string) {
     const { gasPolicy } = await import("../src/routes/gasPolicy.js");
+    const rawBody = JSON.stringify(body);
+    let webhookSignature = signature;
+    if (webhookSignature === undefined) {
+      const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(env.ALCHEMY_GAS_WEBHOOK_SIGNING_KEY),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const signed = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
+      webhookSignature = Array.from(new Uint8Array(signed), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    }
     return gasPolicy.request("/", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-Alchemy-Signature": webhookSignature },
+      body: rawBody,
     }, env);
   }
 
@@ -480,5 +495,42 @@ describe("gasPolicy webhook — HyperEVM (999) sma-b sender", () => {
     const json = await res.json() as { approved: boolean };
 
     expect(json.approved).toBe(false);
+  });
+
+  it("rejects an unsigned webhook", async () => {
+    const res = await postWebhook(makeWebhookEnv(), makeWebhookBody(AGENT), "00");
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { approved: boolean }).approved).toBe(false);
+  });
+
+  it("fails closed when the sender is missing", async () => {
+    const body = makeWebhookBody(AGENT) as { userOperation: Record<string, unknown> };
+    delete body.userOperation.sender;
+    const res = await postWebhook(makeWebhookEnv(), body);
+    expect(((await res.json()) as { approved: boolean }).approved).toBe(false);
+  });
+
+  it("does not sponsor an arbitrary non-agent call with a vault as its first argument", async () => {
+    const body = makeWebhookBody("0xcccccccccccccccccccccccccccccccccccccccc");
+    body.userOperation.callData = `0xdeadbeef000000000000000000000000${VAULT.slice(2)}`;
+    const res = await postWebhook(makeWebhookEnv(), body);
+    const json = await res.json() as { approved: boolean; reason?: string };
+    expect(json.approved).toBe(false);
+    expect(json.reason).toContain("not a registered agent wallet");
+  });
+
+  it("fails closed on validation exceptions", async () => {
+    const env = makeWebhookEnv();
+    env.GAS_SPENDING_LIMIT_USD = "invalid";
+    const res = await postWebhook(env, makeWebhookBody(AGENT));
+    expect(((await res.json()) as { approved: boolean }).approved).toBe(false);
+  });
+
+  it("returns a visible error when webhook authentication is not configured", async () => {
+    const env = makeWebhookEnv();
+    delete env.ALCHEMY_GAS_WEBHOOK_SIGNING_KEY;
+    const res = await postWebhook(env, makeWebhookBody(AGENT), "");
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { approved: boolean }).approved).toBe(false);
   });
 });

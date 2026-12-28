@@ -74,6 +74,7 @@ export interface Env {
   ALCHEMY_API_KEY: string;  // Alchemy RPC key (avoids public RPC rate limits)
   COINGECKO_API_KEY?: string; // Optional CoinGecko demo API key (Cloudflare Workers may need it)
   ALCHEMY_GAS_POLICY_ID?: string; // Alchemy Gas Manager policy ID (optional, enables sponsored gas)
+  ALCHEMY_GAS_WEBHOOK_SIGNING_KEY?: string; // Policy-specific HMAC key for custom sponsorship rules
   GAS_SPENDING_LIMIT_USD?: string; // Per-wallet daily gas sponsorship limit in USD (default: 5)
   TELEGRAM_BOT_TOKEN?: string;        // Telegram Bot API token; required in deployed environments
   TELEGRAM_BOT_USERNAME?: string;     // Bot username without @, used by Think Messengers

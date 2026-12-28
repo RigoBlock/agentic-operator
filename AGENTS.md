@@ -47,7 +47,7 @@ vault execution.
 
 Delegated execution additionally requires:
 
-1. `operatorAddress` is the vault owner.
+1. `operatorAddress` is the vault owner on the operation's chain; ownership is never inferred from another chain.
 2. `authSignature` is an EIP-191 signature of the message below, or a valid session token.
 3. The exact vault selector is delegated on-chain to the prepared agent executor.
 
@@ -103,7 +103,7 @@ Frontend storage keys are `rigoblock_device_id` and `rigoblock_session_<address>
 Browser chat uses Think's native `/agents/rigoblock-agent/chat:<id>` WebSocket channel.
 The Worker authenticates the session and checks conversation ownership before routing;
 Think owns streaming, reconnection, recovery, and transcripts. Browser turns use the same
-prefunded-wallet verification and post-turn actual-cost settlement as Telegram.
+prefunded-wallet verification and post-turn actual-cost settlement as Telegram. Internal payments are signed and verified before inference, then settled at actual cost after completion.
 
 ### Telegram
 
@@ -132,8 +132,8 @@ the chat agent has no shield-setting API. `/navshield <pct>`,
 `/navshield reset`, and `/navshield disable` use the same deterministic confirmation path;
 disable sets 100% and retains transaction simulation. Reset deletes that thread's sub-agent through the root agent. The
 webhook transport is public, but Telegram chat and
-execution confirmations are not payment-exempt. Think preflights the paired operator's
-prefunded billing wallet, then signs, verifies, and settles actual usage through the same
+execution confirmations are not payment-exempt. Think verifies current vault ownership on the active chain, then signs and verifies the paired operator's
+prefunded billing payment before inference and settles actual usage through the same
 x402 resource server after the turn. Resetting Telegram through Settings clears the pairing and
 Think messenger history, allowing a fresh pair without using BotFather. Prepared delegated
 transactions use the same stored operation and executor on web and Telegram. A small

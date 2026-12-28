@@ -142,7 +142,11 @@ app.post("/session", (c) => {
 app.all("/agents/*", async (c) => {
   const auth = c.get("operatorAuth");
   if (!auth) return c.json({ error: "Authentication required" }, 401);
-  const name = decodeURIComponent(new URL(c.req.url).pathname.split("/")[3] || "");
+  const segments = new URL(c.req.url).pathname.split("/");
+  if (segments[2] !== "rigoblock-agent") {
+    return c.json({ error: "Conversation access denied" }, 403);
+  }
+  const name = decodeURIComponent(segments[3] || "");
   if (!name.startsWith("chat:")) return c.json({ error: "Conversation access denied" }, 403);
   const records = await c.env.KV.get<Array<{ id: string }>>(`conv-index:${auth.address.toLowerCase()}`, "json") || [];
   if (!records.some((record) => record.id === name.slice(5))) {

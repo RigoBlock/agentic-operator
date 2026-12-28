@@ -4,19 +4,17 @@
  * Only Rigoblock vault owners can use the AI assistant.
  * Flow:
  *   1. Frontend: user signs a human-readable message (wallet-wide, not vault-specific, chain-independent)
- *   2. Backend: verifies signature → checks vault ownership across ALL supported chains
+ *   2. Backend: verifies signature → checks vault ownership on the requested chain
  *   3. Verified operators can use chat/quote endpoints
  *
- * The auth signature proves wallet ownership. Vault ownership is checked
- * across all supported chains so a vault on Ethereum mainnet grants access
- * even when the user is trading on Base.
+ * The auth signature proves wallet ownership. Vault authorization is always
+ * bound to the chain on which the operation will execute.
  *
  * Signatures are valid for 24 hours.
  */
 
 import { verifyMessage, isAddress, sha256, type Address, type Hex } from "viem";
 import { isVaultOwner } from "./vault.js";
-import { SUPPORTED_CHAINS, TESTNET_CHAINS } from "../config.js";
 import { getEnv } from "./envContext.js";
 import type { Context } from "hono";
 import type { AppVariables, Env } from "../types.js";
@@ -157,14 +155,6 @@ export async function redeemSignatureForSession(
 }
 
 /**
- * In-memory cache for verified operator+vault ownership.
- * Key: `${operator}:${vault}` (lowercased), Value: expiry timestamp.
- * Avoids 8+ RPC calls (one per chain) on every single chat message.
- */
-const ownershipCache = new Map<string, number>();
-const OWNERSHIP_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-/**
  * Cryptographic signature/ownership verification only. Route handlers must use
  * verifyOperatorRequestAuth so raw signatures are also redeemed exactly once.
  */
@@ -296,7 +286,7 @@ export async function verifyOperatorSignatureOnly(
 /**
  * Verify that the caller is an authenticated vault operator.
  * 1. Verify signature via _verifyOperatorSignature
- * 2. Verify signer is the vault owner on ANY supported chain
+ * 2. Verify signer is the vault owner on the requested chain
  *
  * Throws descriptive AuthError on failure.
  */
@@ -398,62 +388,26 @@ async function checkVaultOwnership(
   vaultAddress: Address,
   preferredChainId?: number,
 ): Promise<void> {
-  // Check ownership cache first — avoids 8+ RPC calls per message
-  const cacheKey = `${operatorAddress.toLowerCase()}:${vaultAddress.toLowerCase()}`;
-  const cachedExpiry = ownershipCache.get(cacheKey);
-  if (cachedExpiry && Date.now() < cachedExpiry) {
-    return; // ownership recently verified
+  if (!preferredChainId || !Number.isInteger(preferredChainId)) {
+    throw new AuthError("A valid chainId is required to verify vault ownership.", 400);
   }
-  // Negative cache: confirmed non-owners skip the RPC fan-out
-  const nonOwnerKey = `nonowner:${cacheKey}`;
-  const cachedNonOwner = ownershipCache.get(nonOwnerKey);
-  if (cachedNonOwner && Date.now() < cachedNonOwner) {
+
+  const ownerAddress = `${operatorAddress.slice(0, 6)}…${operatorAddress.slice(-4)}`;
+  const vaultLabel = `${vaultAddress.slice(0, 6)}…${vaultAddress.slice(-4)}`;
+
+  let isOwner: boolean;
+  try {
+    isOwner = await isVaultOwner(preferredChainId, vaultAddress, operatorAddress as Address);
+  } catch {
+    throw new AuthError(`Could not verify vault ownership on chain ${preferredChainId}. Please retry.`, 503);
+  }
+
+  if (!isOwner) {
     throw new AuthError(
-      `Access denied: ${operatorAddress.slice(0, 6)}…${operatorAddress.slice(-4)} is not the owner of vault ${vaultAddress.slice(0, 6)}…${vaultAddress.slice(-4)} on any supported chain.`,
+      `Access denied: ${ownerAddress} is not the owner of vault ${vaultLabel} on chain ${preferredChainId}. Only the vault operator can use this assistant.`,
       403,
     );
   }
-
-  // 4. Check vault ownership — preferred chain first, then the rest in parallel.
-  //    This avoids 8 parallel RPC calls when the vault is on the selected chain.
-  if (preferredChainId) {
-    try {
-      const isOwner = await isVaultOwner(preferredChainId, vaultAddress as Address, operatorAddress as Address);
-      if (isOwner) {
-        ownershipCache.set(cacheKey, Date.now() + OWNERSHIP_CACHE_TTL_MS);
-        return;
-      }
-    } catch {
-      // Vault may not exist on this chain — fall through to check others
-    }
-  }
-
-  // Fall back: check all OTHER supported chains in parallel
-  const allChains = [...SUPPORTED_CHAINS, ...TESTNET_CHAINS].filter(
-    (c) => c.id !== preferredChainId,
-  );
-  const ownerChecks = allChains.map(async (chain) => {
-    try {
-      return await isVaultOwner(chain.id, vaultAddress as Address, operatorAddress as Address);
-    } catch {
-      // Chain RPC failure or vault doesn't exist on this chain — skip
-      return false;
-    }
-  });
-
-  const results = await Promise.all(ownerChecks);
-  const isOwnerOnAny = results.some(Boolean);
-
-  if (!isOwnerOnAny) {
-    ownershipCache.set(nonOwnerKey, Date.now() + OWNERSHIP_CACHE_TTL_MS);
-    throw new AuthError(
-      `Access denied: ${operatorAddress.slice(0, 6)}…${operatorAddress.slice(-4)} is not the owner of vault ${vaultAddress.slice(0, 6)}…${vaultAddress.slice(-4)} on any supported chain. Only the vault operator can use this assistant.`,
-      403,
-    );
-  }
-
-  // Cache successful verification
-  ownershipCache.set(cacheKey, Date.now() + OWNERSHIP_CACHE_TTL_MS);
 }
 
 /**

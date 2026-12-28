@@ -22,6 +22,7 @@ import { prepareTransaction } from "../services/transactionPrepare.js";
 import { executeToolCall } from "../llm/client.js";
 import { sanitizeError, resolveChainId, resolveChainName, resolveTokenAddress } from "../config.js";
 import { initTokenResolver } from "../services/tokenResolver.js";
+import { verifyOperatorOwnership } from "../services/auth.js";
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -274,10 +275,6 @@ async function handleCreate(
   env: Env,
   ctx: RequestContext,
 ): Promise<SkillToolResult> {
-  if (!ctx.operatorAddress) {
-    throw new Error("Wallet not connected — cannot create TWAP order.");
-  }
-
   const side = (args.side as string || "sell") as "buy" | "sell";
   const sellToken = args.sellToken as string;
   const buyToken = args.buyToken as string;
@@ -335,7 +332,7 @@ async function handleCreate(
   const order = await addTwapOrder(env.KV, {
     vaultAddress: ctx.vaultAddress,
     chainId: targetChainId,
-    operatorAddress: ctx.operatorAddress,
+    operatorAddress: ctx.operatorAddress!,
     side,
     sellToken,
     buyToken,
@@ -485,6 +482,12 @@ async function runDueTwapOrders(env: Env): Promise<void> {
       let lastBuiltTx: TransactionDraft | undefined;
 
       try {
+        await verifyOperatorOwnership({
+          operatorAddress: order.operatorAddress,
+          vaultAddress: order.vaultAddress,
+          preferredChainId: order.chainId,
+        });
+
         // Direct tool call — bypasses the LLM entirely for deterministic execution.
         // Each slice calls build_vault_swap with structured args (token addresses,
         // amount, chain, dex). This is faster, cheaper, and fully deterministic
@@ -666,10 +669,6 @@ export const twapSkill: StrategySkill = {
   ].join("\n"),
 
   async handleToolCall(toolName, args, env, ctx) {
-    if (!ctx.operatorVerified) {
-      throw new Error("Operator authentication required for TWAP operations.");
-    }
-
     switch (toolName) {
       case "create_twap_order": return handleCreate(args, env, ctx);
       case "cancel_twap_order": return handleCancel(args, env, ctx);

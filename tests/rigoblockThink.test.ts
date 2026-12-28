@@ -7,6 +7,10 @@ const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   recordConversationTitle: vi.fn(),
   recordConversationTurn: vi.fn(),
+  verifyOperatorOwnership: vi.fn(async () => undefined),
+  signBillingPayment: vi.fn(),
+  verifyInternalX402Payment: vi.fn(),
+  reserveInferenceBudget: vi.fn(async () => ({ allowed: true })),
 }));
 vi.mock("../src/llm/client.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/llm/client.js")>(),
@@ -25,8 +29,25 @@ vi.mock("../src/routes/conversations.js", () => ({
   recordConversationTitle: mocks.recordConversationTitle,
   recordConversationTurn: mocks.recordConversationTurn,
 }));
+vi.mock("../src/services/auth.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/auth.js")>(),
+  verifyOperatorOwnership: mocks.verifyOperatorOwnership,
+}));
+vi.mock("../src/services/billing.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/billing.js")>(),
+  signBillingPayment: mocks.signBillingPayment,
+}));
+vi.mock("../src/middleware/x402.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/middleware/x402.js")>(),
+  verifyInternalX402Payment: mocks.verifyInternalX402Payment,
+}));
+vi.mock("../src/services/inferenceBudget.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/inferenceBudget.js")>(),
+  reserveInferenceBudget: mocks.reserveInferenceBudget,
+}));
 
 import { RigoblockThink } from "../src/agent/RigoblockThink.js";
+import { decoratedMethods } from "../node_modules/agents/dist/callable-decorator.js";
 
 const context = {
   vaultAddress: "0x2222222222222222222222222222222222222222" as const,
@@ -39,6 +60,7 @@ const operatorAddress = "0x1111111111111111111111111111111111111111";
 function browserAgent(): any {
   const agent: any = Object.create(RigoblockThink.prototype);
   Object.defineProperty(agent, "state", { value: { operatorAddress } });
+  Object.defineProperty(agent, "name", { value: "chat:test", writable: true, configurable: true });
   Object.defineProperty(agent, "messages", { value: [], writable: true });
   Object.defineProperty(agent, "ctx", {
     value: {
@@ -67,12 +89,60 @@ function artifacts() {
 }
 
 describe("RigoblockThink native turn configuration", () => {
-  it("uses the durable browser operator without a pre-turn ownership request", async () => {
+  it("keeps internal Telegram administration off client WebSocket RPC", () => {
+    const methods = decoratedMethods(Object.create(RigoblockThink.prototype));
+    expect(methods.has("setTelegramConfiguration")).toBe(false);
+    expect(methods.has("resetTelegramThread")).toBe(false);
+    expect(methods.has("getBrowserResponse")).toBe(true);
+  });
+
+  it("verifies the durable browser operator on the requested chain", async () => {
     const agent = browserAgent();
     const configuration = await agent.resolveConfiguration({ body: { context } });
     expect(configuration.context.operatorAddress).toBe(operatorAddress);
     expect(configuration.context.operatorVerified).toBe(true);
     expect(configuration.internalPayment).toBe(true);
+    expect(mocks.verifyOperatorOwnership).toHaveBeenCalledWith({
+      operatorAddress,
+      vaultAddress: context.vaultAddress,
+      preferredChainId: context.chainId,
+    });
+  });
+
+  it("ignores stored Telegram state and client-supplied verification and payment flags on browser chats", async () => {
+    const agent = browserAgent();
+    agent.ctx.storage.kv.get = vi.fn(async () => ({
+      context: {
+        vaultAddress: context.vaultAddress,
+        chainId: context.chainId,
+        operatorAddress: "0x9999999999999999999999999999999999999999",
+        operatorVerified: false,
+      },
+      internalPayment: false,
+      externalPayment: true,
+    }));
+    const configuration = await agent.resolveConfiguration({
+      body: {
+        context: {
+          ...context,
+          operatorAddress: "0x9999999999999999999999999999999999999999",
+          operatorVerified: false,
+        },
+        internalPayment: false,
+        externalPayment: true,
+      },
+    });
+    expect(agent.ctx.storage.kv.get).not.toHaveBeenCalled();
+    expect(configuration.context.operatorAddress).toBe(operatorAddress);
+    expect(configuration.context.operatorVerified).toBe(true);
+    expect(configuration.internalPayment).toBe(true);
+    expect(configuration.externalPayment).toBe(false);
+  });
+
+  it("rejects a browser turn when the authenticated wallet does not own the vault", async () => {
+    const agent = browserAgent();
+    mocks.verifyOperatorOwnership.mockRejectedValueOnce(new Error("Access denied"));
+    await expect(agent.resolveConfiguration({ body: { context } })).rejects.toThrow("Access denied");
   });
 
   it("configures the native per-thread sub-agent from the messenger event", async () => {
@@ -107,19 +177,32 @@ describe("RigoblockThink native turn configuration", () => {
     expect(target).toEqual({ target: "subagent", name: "messenger:telegram:telegram:106610228" });
     expect(agent.subAgent).toHaveBeenCalledWith(RigoblockThink, "messenger:telegram:telegram:106610228");
     expect(setTelegramConfiguration).toHaveBeenCalledWith(expect.objectContaining({
-      internalPayment: true,
-      context: expect.objectContaining({ chainId: 8453, isBrowserRequest: false }),
+      chainId: 8453,
+      isBrowserRequest: false,
+      operatorAddress,
     }));
   });
 
-  it("uses the sub-agent's stored Telegram configuration without context accessors", async () => {
+  it("verifies stored Telegram ownership and derives payment internally", async () => {
     const agent = browserAgent();
+    Object.defineProperty(agent, "name", { value: "messenger:telegram:telegram:106610228" });
     const stored = {
-      context: { ...context, chainId: 8453, isBrowserRequest: false },
-      internalPayment: true,
+      ...context,
+      chainId: 8453,
+      operatorAddress,
+      isBrowserRequest: false,
     };
     agent.ctx.storage.kv.get = vi.fn(async () => stored);
-    expect(await agent.resolveConfiguration({})).toEqual(stored);
+    expect(await agent.resolveConfiguration({})).toEqual({
+      context: { ...stored, operatorVerified: true },
+      internalPayment: true,
+      externalPayment: false,
+    });
+    expect(mocks.verifyOperatorOwnership).toHaveBeenCalledWith({
+      operatorAddress,
+      vaultAddress: stored.vaultAddress,
+      preferredChainId: 8453,
+    });
   });
 
   it("passes the shared tool error response to Think without rewriting it", async () => {
@@ -183,6 +266,27 @@ describe("RigoblockThink native turn configuration", () => {
       body: { context, aiApiKey: "user-provider-key" },
     });
     expect(configuration.internalPayment).toBe(false);
+  });
+
+  it("verifies internal x402 payment before inference and retains it for settlement", async () => {
+    const agent = browserAgent();
+    agent.env = { KV: { get: vi.fn(async () => null) } };
+    mocks.signBillingPayment.mockResolvedValue({ paymentSignature: "signed-payment" });
+    mocks.verifyInternalX402Payment.mockResolvedValue({ type: "payment-verified" });
+    const configuration = {
+      context: { ...context, operatorAddress, operatorVerified: true },
+      internalPayment: true,
+      externalPayment: false,
+    };
+
+    await agent.preflightBilling(configuration, "turn-paid");
+
+    expect(mocks.signBillingPayment).toHaveBeenCalledWith(agent.env, operatorAddress, "POST", "/api/chat");
+    expect(mocks.verifyInternalX402Payment).toHaveBeenCalledWith(agent.env, "POST", "/api/chat", "signed-payment");
+    expect(agent.ctx.storage.kv.put).toHaveBeenCalledWith("payment:turn-paid", "signed-payment");
+    expect(mocks.signBillingPayment.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.verifyInternalX402Payment.mock.invocationCallOrder[0],
+    );
   });
 
   it("uses Think's server-stamped submission metadata for JSON turns", async () => {

@@ -26,6 +26,7 @@ import { prepareTransaction } from "../services/transactionPrepare.js";
 import { formatUnits } from "viem";
 import { sanitizeError, resolveChainName } from "../config.js";
 import { getAggregatedNav } from "../services/crosschain.js";
+import { verifyOperatorOwnership } from "../services/auth.js";
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -290,6 +291,11 @@ async function executeNavSync(env: Env, config: NavSyncConfig): Promise<void> {
 
   for (const { src, dst } of pairs) {
     try {
+      await verifyOperatorOwnership({
+        operatorAddress: config.operatorAddress,
+        vaultAddress: config.vaultAddress,
+        preferredChainId: src.chainId,
+      });
       const { buildCrosschainSync } = await import("../services/crosschain.js");
 
       const result = await buildCrosschainSync({

@@ -99,6 +99,7 @@ storage = "sqlite"
 # ZEROX_API_KEY         — 0x Swap API key (https://dashboard.0x.org)
 # ALCHEMY_API_KEY       — Alchemy RPC key
 # ALCHEMY_GAS_POLICY_ID — (Optional) Alchemy Gas Manager policy ID for sponsored agent gas
+# ALCHEMY_GAS_WEBHOOK_SIGNING_KEY — Policy-specific HMAC key for custom sponsorship rules
 # TELEGRAM_BOT_TOKEN    — Telegram Bot API token from @BotFather
 # TELEGRAM_BOT_USERNAME — Bot username without @, used by Think Messengers
 # TELEGRAM_WEBHOOK_SECRET — Secret used to verify Telegram webhooks

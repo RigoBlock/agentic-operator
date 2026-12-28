@@ -23,7 +23,7 @@ import type {
 import { AGENT_TOOL_DEFINITIONS, RUNTIME_CONTEXT_PACK, getToolX402Price } from "../llm/tools.js";
 import { SYSTEM_PROMPT } from "../llm/prompts.js";
 import { getSkillTools } from "../skills/index.js";
-import { invokeToolCall, toolErrorResult, VAULT_TX_TOOLS, type ToolResult } from "../llm/client.js";
+import { invokeToolCall, toolErrorResult, type ToolResult } from "../llm/client.js";
 import { prepareTransaction } from "../services/transactionPrepare.js";
 import {
   settleInternalX402Payment,
@@ -31,9 +31,6 @@ import {
   type VerifiedInternalPayment,
 } from "../middleware/x402.js";
 import {
-  BillingError,
-  getBillingBalance,
-  getRouteRequirements,
   priceToAmount,
   signBillingPayment,
 } from "../services/billing.js";
@@ -47,7 +44,7 @@ import {
   DEFAULT_INFERENCE_DAILY_LIMIT_USD,
 } from "../services/inferenceBudget.js";
 import { recordConversationTitle, recordConversationTurn } from "../routes/conversations.js";
-import { isVaultOwner } from "../services/vault.js";
+import { verifyOperatorOwnership } from "../services/auth.js";
 import { finalizeChatResponse } from "../services/chatExecution.js";
 
 const DEFAULT_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
@@ -154,7 +151,6 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     if (this.state.operatorAddress !== operatorAddress) this.setState({ operatorAddress });
   }
 
-  @callable()
   async resetTelegramThread(telegramUserId: number): Promise<void> {
     await this.deleteSubAgent(RigoblockThink, `messenger:telegram:telegram:${telegramUserId}`);
   }
@@ -227,38 +223,57 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     const name = defaultConversationName(event);
     const agent = await this.subAgent(RigoblockThink, name);
     await agent.setTelegramConfiguration({
-      context: {
-        vaultAddress: vault.address,
-        chainId: vault.chainId,
-        operatorAddress: vault.operatorAddress || telegramUser.operatorAddress,
-        operatorVerified: true,
-        isBrowserRequest: false,
-        executionMode: "delegated",
-      },
-      internalPayment: true,
+      vaultAddress: vault.address,
+      chainId: vault.chainId,
+      operatorAddress: vault.operatorAddress || telegramUser.operatorAddress,
+      operatorVerified: true,
+      isBrowserRequest: false,
+      executionMode: "delegated",
     });
     return { target: "subagent", name };
   }
 
-  @callable()
-  async setTelegramConfiguration(configuration: TurnConfiguration): Promise<void> {
-    await this.ctx.storage.kv.put("telegram:configuration", configuration);
+  async setTelegramConfiguration(context: RequestContext): Promise<void> {
+    if (!this.name.startsWith("messenger:telegram:")) {
+      throw new Error("Telegram configuration is only available on Telegram sub-agents");
+    }
+    await this.ctx.storage.kv.put("telegram:configuration", context);
   }
 
   private async resolveConfiguration(ctx: TurnContext): Promise<TurnConfiguration> {
-    const telegramConfiguration = await this.ctx.storage.kv.get<TurnConfiguration>("telegram:configuration");
-    if (telegramConfiguration) return telegramConfiguration;
-
     const submitted = this.submittedConfiguration();
     if (submitted) return submitted;
+
+    if (this.name.startsWith("messenger:telegram:")) {
+      const context = await this.ctx.storage.kv.get<RequestContext>("telegram:configuration");
+      if (!context?.operatorAddress) throw new Error("Telegram pairing is unavailable");
+      await verifyOperatorOwnership({
+        operatorAddress: context.operatorAddress,
+        vaultAddress: context.vaultAddress,
+        preferredChainId: context.chainId,
+      });
+      return {
+        context: { ...context, operatorVerified: true, isBrowserRequest: false },
+        internalPayment: true,
+        externalPayment: false,
+      };
+    }
 
     const configuration = ctx.body as unknown as TurnConfiguration;
     const operatorAddress = this.state.operatorAddress;
     if (!operatorAddress) throw new Error("Authentication required");
+    const context = configuration.context;
+    if (context.vaultAddress.toLowerCase() !== ZERO_VAULT) {
+      await verifyOperatorOwnership({
+        operatorAddress,
+        vaultAddress: context.vaultAddress,
+        preferredChainId: context.chainId,
+      });
+    }
     return {
       ...configuration,
       context: {
-        ...configuration.context,
+        ...context,
         operatorAddress: operatorAddress as Address,
         operatorVerified: true,
         isBrowserRequest: true,
@@ -272,16 +287,14 @@ export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
     const { context } = configuration;
     const operatorAddress = context.operatorAddress;
     if (configuration.internalPayment && operatorAddress) {
-      const [requirements, balance] = await Promise.all([
-        getRouteRequirements(this.env, "POST", "/api/chat"),
-        getBillingBalance(this.env, operatorAddress),
-      ]);
-      if (balance < requirements.amount) {
-        throw new BillingError(
-          "insufficient_deposit",
-          `Deposit balance (${balance}) is below the required amount (${requirements.amount} micro-USDC)`,
-        );
-      }
+      const { paymentSignature } = await signBillingPayment(
+        this.env,
+        operatorAddress,
+        "POST",
+        "/api/chat",
+      );
+      await verifyInternalX402Payment(this.env, "POST", "/api/chat", paymentSignature);
+      await this.ctx.storage.kv.put(`payment:${requestId}`, paymentSignature);
     }
     if (configuration.aiApiKey || !context.operatorVerified || !operatorAddress) return;
     const limit = await this.env.KV.get<number>(`inference-daily-limit:${operatorAddress.toLowerCase()}`, "json")
@@ -403,10 +416,6 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       return result;
     };
     try {
-      if (context.isBrowserRequest && VAULT_TX_TOOLS.has(name)) {
-        const owner = await isVaultOwner(context.chainId, context.vaultAddress, context.operatorAddress!);
-        if (!owner) throw new Error("Access denied: operator is not the vault owner");
-      }
       let toolPayment: VerifiedInternalPayment | undefined;
       if (configuration.aiApiKey && !configuration.externalPayment && context.operatorVerified && context.operatorAddress) {
         const { paymentSignature } = await signBillingPayment(
@@ -499,7 +508,10 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       conversationId,
       textFromParts(result.message.parts),
     );
-    if (!metadata || result.status !== "completed") return;
+    if (!metadata || result.status !== "completed") {
+      await this.ctx.storage.kv.delete(`payment:${result.requestId}`);
+      return;
+    }
 
     const finalized = await this.finalizedResponseForTurn(result.message);
     if (finalized.operationId) {
@@ -541,16 +553,13 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
       await this.ctx.storage.kv.delete(`budget:${result.requestId}`);
     }
     if (metadata.internalPayment && metadata.context.operatorAddress) {
-      const { paymentSignature } = await signBillingPayment(
-        this.env,
-        metadata.context.operatorAddress,
-        "POST",
-        "/api/chat",
-      );
+      const paymentSignature = await this.ctx.storage.kv.get<string>(`payment:${result.requestId}`);
+      if (!paymentSignature) throw new Error("Verified internal payment is unavailable for this turn");
       const payment = await verifyInternalX402Payment(this.env, "POST", "/api/chat", paymentSignature);
       await settleInternalX402Payment(this.env, payment, {
         [SETTLEMENT_OVERRIDES_HEADER]: JSON.stringify({ amount }),
       });
+      await this.ctx.storage.kv.delete(`payment:${result.requestId}`);
     }
     await this.ctx.storage.kv.put(settlementKey, "settled");
   }
@@ -561,7 +570,9 @@ ${contextDocs ? `\nREQUEST-SCOPED CONTEXT DOCS:\n${contextDocs}` : ""}`;
     if (ctx?.requestId) {
       this.ctx.waitUntil((async () => {
         const key = `budget:${ctx.requestId}`;
-        const operatorAddress = await this.ctx.storage.kv.get<string>(key);
+        const budgetOperator = this.ctx.storage.kv.get<string>(key);
+        await this.ctx.storage.kv.delete(`payment:${ctx.requestId}`);
+        const operatorAddress = await budgetOperator;
         if (!operatorAddress) return;
         await releaseInferenceBudget(this.env, operatorAddress).catch(() => {});
         await this.ctx.storage.kv.delete(key);

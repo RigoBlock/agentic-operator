@@ -6,6 +6,7 @@ export function createValidTestEnv(overrides: Partial<Env> = {}): Env {
     TELEGRAM_WEBHOOK_URL: "https://trader.rigoblock.com/messengers/telegram/webhook",
     ALCHEMY_API_KEY: "test-alchemy-key",
     ALCHEMY_GAS_POLICY_ID: "test-gas-policy",
+    ALCHEMY_GAS_WEBHOOK_SIGNING_KEY: "test-gas-webhook-signing-key",
     UNISWAP_API_KEY: "test-uniswap-key",
     ZEROX_API_KEY: "test-0x-key",
     CDP_API_KEY_ID: "test-cdp-key-id",

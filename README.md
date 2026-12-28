@@ -269,6 +269,7 @@ npx wrangler secret put UNISWAP_API_KEY
 npx wrangler secret put ALCHEMY_API_KEY
 npx wrangler secret put ZEROX_API_KEY
 npx wrangler secret put ALCHEMY_GAS_POLICY_ID
+npx wrangler secret put ALCHEMY_GAS_WEBHOOK_SIGNING_KEY
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_BOT_USERNAME     # without @
 npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
@@ -305,7 +306,7 @@ triggers, so staging cannot duplicate live production trades.
 
    ```bash
    for key in \
-     ALCHEMY_API_KEY ALCHEMY_GAS_POLICY_ID \
+     ALCHEMY_API_KEY ALCHEMY_GAS_POLICY_ID ALCHEMY_GAS_WEBHOOK_SIGNING_KEY \
      CDP_API_KEY_ID CDP_API_KEY_SECRET CDP_WALLET_SECRET \
      UNISWAP_API_KEY ZEROX_API_KEY COINGECKO_API_KEY OPENAI_API_KEY \
      LIGHTER_RPC_URL LIGHTER_DEVNET_BROWSER_URL LIGHTER_CORE_API_URL \
@@ -343,7 +344,7 @@ triggers, so staging cannot duplicate live production trades.
 | Cloudflare KV / Durable Objects | Staging KV is `agentic-operator-staging-KV` (`1de3d588f6c5465290886ba358bc6215`). It starts empty; do not copy production sessions, pairings, or pending operations into it. The staging Worker has an independent `PendingOperation` namespace. |
 | Public URLs / discovery | `PUBLIC_ORIGIN` is `https://trader.staging.rigoblock.com`. Discovery documents, Telegram links, x402 resource metadata, and OpenAPI servers use this value. |
 | Alchemy RPC | Prefer a dedicated staging key. Worker-to-Alchemy calls use the current environment's `PUBLIC_ORIGIN`. If domain restrictions are enabled, allowlist `https://trader.staging.rigoblock.com` for Preview and `https://trader.rigoblock.com` for production. |
-| Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
+| Alchemy Gas Manager | Use a separate policy with the required chains, contracts, selectors, and a small staging budget, then set `ALCHEMY_GAS_POLICY_ID`. Configure its custom-rule webhook with `approveOnFailure: false` and set the policy-specific `ALCHEMY_GAS_WEBHOOK_SIGNING_KEY`. Sponsorship is restricted to registered vault agent wallets. Reusing production agent EOAs or policies can spend production gas and affect the same delegated accounts. |
 | Coinbase Developer Platform | Prefer a separate staging project for `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, and `CDP_WALLET_SECRET`. With the same project, deterministic agent/billing wallets can be shared with production. x402 settlement remains real USDC on Base; use small balances and decide whether accounting requires a separate staging recipient/facilitator project. |
 | Uniswap, 0x, CoinGecko | Use separate keys or explicitly share quota. Add the staging origin to each provider's allowlist if origin restrictions are enabled. |
 | Telegram | Use a separate staging bot token, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET`. Keep `TELEGRAM_WEBHOOK_URL` on the custom staging domain and allow its webhook POST path in the zone security rules. Production and staging use different bots and independent pairing state, so they can remain active simultaneously. |

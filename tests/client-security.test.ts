@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SLIPPAGE_BPS } from "../src/services/swapShield.js";
-import { resolveSlippage, isVerifiedOperatorContext, VAULT_TX_TOOLS, OPERATOR_VERIFIED_TOOLS } from "../src/llm/client.js";
+import { executeToolCall, resolveSlippage, isVerifiedOperatorContext, VAULT_TX_TOOLS, OPERATOR_VERIFIED_TOOLS } from "../src/llm/client.js";
 import type { RequestContext } from "../src/types.js";
 
 function makeCtx(overrides: Partial<RequestContext> = {}): RequestContext {
@@ -109,5 +109,18 @@ describe("tool auth category membership", () => {
   // Vault tx tools must require auth for browser callers
   it("build_vault_swap is in VAULT_TX_TOOLS", () => {
     expect(VAULT_TX_TOOLS.has("build_vault_swap")).toBe(true);
+  });
+
+  it("centralizes verification for every TWAP operation", async () => {
+    for (const name of ["create_twap_order", "cancel_twap_order", "list_twap_orders"]) {
+      expect(OPERATOR_VERIFIED_TOOLS.has(name)).toBe(true);
+      expect(VAULT_TX_TOOLS.has(name)).toBe(false);
+      await expect(executeToolCall(
+        { KV: makeKV(null) } as any,
+        makeCtx({ operatorAddress: "0x1234567890123456789012345678901234567890" }),
+        name,
+        {},
+      )).rejects.toMatchObject({ status: 403 });
+    }
   });
 });

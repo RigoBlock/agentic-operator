@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   setWebhook: vi.fn(),
   createPairingCode: vi.fn(),
   verifyOperatorRequestAuth: vi.fn(),
+  verifyOperatorOwnership: vi.fn(async () => undefined),
   getTelegramUser: vi.fn(),
   answerCallbackQuery: vi.fn(),
   clearReplyMarkup: vi.fn(),
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../src/services/auth.js", () => ({
   verifyOperatorRequestAuth: mocks.verifyOperatorRequestAuth,
-  verifyOperatorOwnership: vi.fn(),
+  verifyOperatorOwnership: mocks.verifyOperatorOwnership,
   AuthError: class AuthError extends Error {},
 }));
 
@@ -177,6 +178,15 @@ describe("Telegram transaction actions", () => {
     );
     expect(mocks.sendMessage).toHaveBeenCalledWith("token", 1, "⏳ Broadcasting transaction…");
     expect(mocks.sendMessage).toHaveBeenCalledWith("token", 1, "✅ Confirmed");
+  });
+
+  it("does not execute after the paired operator loses vault ownership", async () => {
+    mocks.verifyOperatorOwnership.mockRejectedValueOnce(new Error("Access denied"));
+    const response = await actionRequest("exec:operation-1");
+    expect(response.status).toBe(200);
+    expect(mocks.executeStoredSimulation).not.toHaveBeenCalled();
+    expect(mocks.signBillingPayment).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).toHaveBeenCalledWith("token", 1, "Access denied");
   });
 
   it("cancels the stored operation without broadcasting", async () => {

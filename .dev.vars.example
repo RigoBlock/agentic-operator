@@ -10,6 +10,7 @@ UNISWAP_API_KEY=your-uniswap-api-key
 ZEROX_API_KEY=your-0x-api-key
 ALCHEMY_API_KEY=your-alchemy-api-key
 ALCHEMY_GAS_POLICY_ID=your-alchemy-gas-policy-id
+ALCHEMY_GAS_WEBHOOK_SIGNING_KEY=your-policy-specific-webhook-signing-key
 CDP_API_KEY_ID=your-cdp-api-key-id
 CDP_API_KEY_SECRET=your-cdp-api-key-secret
 CDP_WALLET_SECRET=your-cdp-wallet-secret

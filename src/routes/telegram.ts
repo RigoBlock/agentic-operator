@@ -17,7 +17,7 @@ import { signBillingPayment } from "../services/billing.js";
 import { settleInternalX402Payment, verifyInternalX402Payment } from "../middleware/x402.js";
 import { DELEGATED_EXECUTION_X402_PRICE } from "../llm/tools.js";
 import { SETTLEMENT_OVERRIDES_HEADER } from "@x402/core/server";
-import { verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
+import { verifyOperatorOwnership, verifyOperatorRequestAuth, AuthError } from "../services/auth.js";
 import { sanitizeError } from "../config.js";
 import {
   handle_disable_nav_shield,
@@ -53,6 +53,11 @@ export async function handleTelegramPairing(
     } else {
       const value = text!.replace(/^\/(?:swapshield|navshield)(?:@\w+)?\s*/i, "").trim().toLowerCase();
       try {
+        await verifyOperatorOwnership({
+          operatorAddress,
+          vaultAddress: vault.address,
+          preferredChainId: vault.chainId,
+        });
         const context = {
           vaultAddress: vault.address,
           chainId: vault.chainId,
@@ -133,6 +138,12 @@ export async function handleTelegramAction(
       await sendMessage(token, chatId, "❌ Transaction cancelled.");
       return c.json({ ok: true });
     }
+    const operatorAddress = vault.operatorAddress || user.operatorAddress;
+    await verifyOperatorOwnership({
+      operatorAddress,
+      vaultAddress: vault.address,
+      preferredChainId: vault.chainId,
+    });
     const env: Env = { ...c.env, requestCache: new Map() };
     const outcomes = await executeStoredSimulation(
       env,
@@ -141,7 +152,6 @@ export async function handleTelegramAction(
       vault.operatorAddress || user.operatorAddress,
       env.requestCache,
     );
-    const operatorAddress = vault.operatorAddress || user.operatorAddress;
     const { paymentSignature } = await signBillingPayment(env, operatorAddress, "POST", "/api/delegation/execute");
     const payment = await verifyInternalX402Payment(env, "POST", "/api/delegation/execute", paymentSignature);
     await settleInternalX402Payment(env, payment, {

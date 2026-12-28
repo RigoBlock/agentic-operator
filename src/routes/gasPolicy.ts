@@ -70,6 +70,23 @@ function getUsdcInfo(chainId: number): { address: Address; decimals: number } | 
 
 const gasPolicy = new Hono<{ Bindings: Env }>();
 
+async function verifyAlchemySignature(rawBody: string, signature: string, signingKey: string): Promise<boolean> {
+  const hex = signature.startsWith("0x") ? signature.slice(2) : signature;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) return false;
+  const signatureBytes = new Uint8Array(32);
+  for (let i = 0; i < signatureBytes.length; i++) {
+    signatureBytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(signingKey),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  return crypto.subtle.verify("HMAC", key, signatureBytes, new TextEncoder().encode(rawBody));
+}
+
 /** KV prefix for per-wallet daily gas sponsorship spend tracking */
 export const GAS_SPEND_KEY = "gas-spend:";
 
@@ -264,6 +281,14 @@ gasPolicy.get("/", (c) =>
 gasPolicy.post("/", async (c) => {
   try {
     const rawBody = await c.req.text();
+    const signingKey = c.env.ALCHEMY_GAS_WEBHOOK_SIGNING_KEY;
+    if (!signingKey) {
+      return c.json({ approved: false, reason: "Alchemy webhook signing key is not configured" }, 503);
+    }
+    const signature = c.req.header("x-alchemy-signature") || "";
+    if (!await verifyAlchemySignature(rawBody, signature, signingKey)) {
+      return c.json({ approved: false, reason: "Invalid Alchemy webhook signature" }, 401);
+    }
 
     let body: any;
     try {
@@ -275,15 +300,16 @@ gasPolicy.post("/", async (c) => {
 
     // ── Extract sender from userOperation ─────────────────────────────
     // Alchemy sends: { userOperation: { sender, callData, ... }, policyId, chainId, webhookData }
+    if (body.policyId !== c.env.ALCHEMY_GAS_POLICY_ID) {
+      return c.json({ approved: false, reason: "Unexpected Alchemy gas policy" }, 200);
+    }
+
     const userOp = body.userOperation;
     const chainId = body.chainId || "";
 
-    if (!userOp || !userOp.sender) {
-      // If format is unexpected, log everything we received and fail-open
-      // (on-chain caveats are the real protection)
-      console.warn("[GasPolicy] No userOperation.sender in request");
-      console.warn(`[GasPolicy] Body keys: ${Object.keys(body).join(", ")}`);
-      return c.json({ approved: true }, 200);
+    if (!userOp || !userOp.sender || !chainId) {
+      console.warn("[GasPolicy] Missing userOperation.sender or chainId");
+      return c.json({ approved: false, reason: "Invalid webhook payload" }, 200);
     }
 
     const sender = userOp.sender.toLowerCase() as Address;
@@ -348,46 +374,14 @@ gasPolicy.post("/", async (c) => {
       return c.json({ approved: true }, 200);
     }
 
-    // ── User wallet path: sponsor vault interactions ──
-    // If the sender is NOT a registered agent wallet, check if their
-    // transaction targets a known vault. This sponsors user setup
-    // transactions (pool deployment, delegation setup, funding).
-    const callData = userOp.callData;
-    if (callData && callData.length >= 10) {
-      const innerTarget = tryExtractTarget(callData);
-      if (innerTarget) {
-        // Check if the target is a vault with an agent wallet configured
-        const targetConfig = await getDelegationConfig(
-          c.env.KV,
-          innerTarget.toLowerCase(),
-        );
-        // Also check if there's any agent wallet registered for this vault
-        const agentWalletInfo = await c.env.KV.get(`agent-wallet:${innerTarget.toLowerCase()}`);
-
-        if (targetConfig || agentWalletInfo) {
-          // ── Per-wallet daily spending limit (user wallet path) ──
-          const spendCheck = await checkSpendingLimit(
-            c.env.KV, sender, chainIdNumber, userOp, gasLimitUsdRaw,
-          );
-          if (!spendCheck.approved) {
-            console.warn(`[GasPolicy] ✗ REJECTED: ${spendCheck.reason}`);
-            return c.json({ approved: false, reason: spendCheck.reason }, 200);
-          }
-
-          return c.json({ approved: true }, 200);
-        }
-      }
-    }
-
-    const reason = `Sender ${sender} is not a registered agent wallet and the inner target is not a known vault`;
+    const reason = `Sender ${sender} is not a registered agent wallet`;
     console.warn(`[GasPolicy] ✗ REJECTED: ${reason}`);
     return c.json({ approved: false, reason }, 200);
 
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[GasPolicy] Webhook error: ${msg}`);
-    // Fail-open: on-chain caveats are the real protection
-    return c.json({ approved: true }, 200);
+    return c.json({ approved: false, reason: "Gas sponsorship validation failed" }, 200);
   }
 });
 
@@ -426,11 +420,9 @@ async function resolveAgentToVault(
 /**
  * Try to extract the inner call target from the userOp callData.
  *
- * For EIP-7702 accounts, the callData is typically:
- *   - execute(address target, uint256 value, bytes data) → selector 0xb61d27f6
- *   - executeBatch(Call[]) → various selectors
- *
- * We try common patterns. Returns null if we can't decode.
+ * For EIP-7702 accounts, decode execute(address target, uint256 value, bytes data)
+ * (selector 0xb61d27f6). Other account encodings return null and rely on the
+ * agent's on-chain delegation caveats.
  */
 function tryExtractTarget(callData: string): string | null {
   try {
@@ -440,17 +432,6 @@ function tryExtractTarget(callData: string): string | null {
     if (selector === "0xb61d27f6") {
       const targetHex = callData.slice(10, 74);
       return "0x" + targetHex.slice(24);
-    }
-
-    // Pattern 2: Any function where first param is a padded address
-    if (callData.length > 74) {
-      const firstWord = callData.slice(10, 74);
-      if (firstWord.startsWith("000000000000000000000000")) {
-        const addr = "0x" + firstWord.slice(24);
-        if (addr !== "0x0000000000000000000000000000000000000000") {
-          return addr;
-        }
-      }
     }
 
     return null;

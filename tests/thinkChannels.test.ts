@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { app, RigoblockThink as ExportedThink } from "../src/index.js";
 import type { Env } from "../src/types.js";
 import { createValidTestEnv } from "./testEnv.js";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { buildAuthMessage } from "../src/services/auth.js";
 
 function environment(agentFetch = vi.fn(async (_request: Request) => Response.json({ ok: true }))) {
   return {
@@ -69,6 +71,30 @@ describe("Think channel routing", () => {
     const { env } = environment();
     const response = await app.request("/agents/rigoblock-agent/chat:abc", {}, env);
     expect(response.status).toBe(401);
+  });
+
+  it("rejects authenticated requests for a different agent namespace", async () => {
+    const { env, agentFetch } = environment();
+    const store = new Map<string, string>();
+    env.KV = {
+      get: async (key: string) => store.get(key) ?? null,
+      put: async (key: string, value: string) => { store.set(key, value); },
+      delete: async (key: string) => { store.delete(key); },
+    } as unknown as KVNamespace;
+    const account = privateKeyToAccount(generatePrivateKey());
+    const timestamp = Date.now();
+    const signature = await account.signMessage({ message: buildAuthMessage(account.address, timestamp) });
+
+    const response = await app.request("/agents/rigoblock-think/chat:abc", {
+      headers: {
+        "x-operator-address": account.address,
+        "x-auth-signature": signature,
+        "x-auth-timestamp": String(timestamp),
+      },
+    }, env);
+
+    expect(response.status).toBe(403);
+    expect(agentFetch).not.toHaveBeenCalled();
   });
 
   it("verifies pairing commands before consuming them", async () => {
