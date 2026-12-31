@@ -36,6 +36,9 @@ head_sampling_rate = 1
 [ai]
 binding = "AI"
 
+[otlp]
+binding = "OTLP"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -150,6 +153,9 @@ TELEGRAM_WEBHOOK_URL = "https://trader.staging.rigoblock.com/messengers/telegram
 
 [previews.ai]
 binding = "AI"
+
+[previews.otlp]
+binding = "OTLP"
 
 [[previews.kv_namespaces]]
 binding = "KV"

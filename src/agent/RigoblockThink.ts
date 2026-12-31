@@ -134,6 +134,7 @@ function normalizeUsage(usage: unknown): TurnMetadata["usage"] {
 
 export class RigoblockThink extends Think<Env, { operatorAddress?: string }> {
   initialState = {};
+  tracing = { exporter: this.env.OTLP };
   private cloudflareAI?: ReturnType<typeof createAI>;
   private responsePromises = new Map<string, Promise<ChatResponse>>();
   private turnToolContexts = new Map<string, TurnToolContext>();

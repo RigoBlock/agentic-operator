@@ -18,6 +18,7 @@ export function createValidTestEnv(overrides: Partial<Env> = {}): Env {
     KV: { get: async () => null } as unknown as KVNamespace,
     ASSETS: {} as Fetcher,
     AI: {} as Ai,
+    OTLP: { ingest: async () => new Response(null, { status: 202 }) },
     RIGOBLOCK_AGENT: {} as Env["RIGOBLOCK_AGENT"],
     RIGOBLOCK_THINK: {} as Env["RIGOBLOCK_THINK"],
     PENDING_OPERATIONS: {} as DurableObjectNamespace,

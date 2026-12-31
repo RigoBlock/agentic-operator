@@ -62,6 +62,8 @@ export interface Env {
   // and AI Gateway catalog models through agents/models/ai-sdk.
   AI?: Ai;
 
+  OTLP: import("agents/observability").OTLPSink;
+
   /** Public deployment origin used for discovery links and provider Origin headers. */
   PUBLIC_ORIGIN?: string;
   /** Environment-specific Telegram webhook URL used by pairing and cron. */
